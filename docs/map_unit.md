@@ -778,6 +778,26 @@ stands. No byte of the image's table more, and the map unit takes format 36.
   and L1 as before; L2 1.3 us longer in the levels' drive (72.9 us on the 951, 71.0 on the 944), its longest at the
   cold part load as before (a tick run again). The healthy drives the same bit for bit as on format 35's bank.
 
+Format 37 (the actions' sixth step) takes the MAP's uses off while 1132 stands and keeps both overboost guards at all
+times where the guard is on the MAP. No byte of the image's table more, and the map unit takes format 37.
+- **The MAP's uses off** while 1132 stands (`fault_map_off`, L2's each tick, the code confirmed): the MAP pulse's and
+  the cut's gains 0 (`film_pulse_tick` through `film_gains`: task 18 gives no pulse and owes no cut, its filters kept),
+  the filling correction's take 0 (`fill_tick`, from the reads' level again after it), lambda's loop and the trims on
+  their speed and air limits alone (task 16's `lambda_load_open`, `trim_past`), and 1124's no-signal check on them too.
+- **Both guards** (Cal_BoostGuardMap set: the 951): task 11's on the MAP at each firing as before, and L2's on the air
+  each tick (`boost_air`: the air of a firing over Boost_MaxLoad by speed for Cal_BoostDelay's periods of
+  Cal_BoostPeriod's ticks, from 0 at a tick under it and while starting). Its places come from task 11's data
+  (Boost_MaxLoad's id, Cal_BoostDelay, Cal_BoostHyst) and task 12's (Cal_BoostPeriod) as the board starts
+  (`FaultPlaces.max_load`, `boost_delay`, `boost_hyst`). It leaves `fault_boost_air`: bit 0 the air over its limit that
+  long, on which task 11's `boost_guard` cuts at once; bit 1 the air over its release level (Boost_MaxLoad less
+  Cal_BoostHyst), which holds task 11's cut, so the fuel comes back once both are at or below their release levels for
+  Cal_BoostReleaseTime, or the throttle closes. Where the guard is on the air (the 944) nothing changes.
+- **Its time** (DME-Sim's core): bank 3 24 bytes more (65,464: 72 free), bank 2's `.store_code` 27,092 (484 more); L0
+  and L1 as before; L2 in the levels' drive 2.1 us longer on the 951 (75.0 us: the Boost_MaxLoad lookup each tick) and
+  0.5 on the 944 (71.5), its longest at the cold part load 0.2 us at most. The healthy drives the same bit for bit in
+  their sparks, injections and cycles as on format 36's bank; the 951's warm drive's log differs in two of 6,195
+  frames, a byte each that its copy, taken after the checks, caught a moment later (Inj720Odd, InjTimeH).
+
 ## How it works
 
 - `map_window` (map_unit.pio; pio1's state machine 2, comms_clock's, which only FEATURE_CLOCK builds
