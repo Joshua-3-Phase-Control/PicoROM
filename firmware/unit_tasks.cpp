@@ -1118,7 +1118,9 @@ __force_inline uint32_t cal(const Task &t, uint32_t place)
 // Ign_Boost: the overboost guard (with Cal_BoostGuardMap the snoop's In5 against Boost_MaxMap, else the
 // load byte against Boost_MaxLoad, both by speed): over the limit for its delay of periods (BoostCount,
 // counted down at the tick: task 12), the fuel cut till at or below the release level for its time, or
-// the throttle closed. Starting: none.
+// the throttle closed. Starting: none. Format 37 (faults.h): on the MAP, L2's guard on the air beside it
+// (fault_boost_air, 0 before format 37): the air over its limit for its delay cuts at once, and over its
+// release level holds the cut.
 static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting, bool idle)
 {
     if (starting)
@@ -1130,9 +1132,15 @@ static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting
     bool airy = !on_map && fine_air(t);                                 // format 20: on the air, words
     uint32_t b = on_map ? input(t, 3) : airy ? air(t) : input(t, 1);    // MOV B,In5 / MOV B,Load
     uint32_t limit = value(t, get(t, on_map ? 5 : 4));                  // Boost_MaxMap / Boost_MaxLoad: R3
+    uint32_t by_air = fault_boost_air;
     if (!s.cut)                                                         // JB BoostCut,Ign_Boost_Cut
     {
-        if (limit >= b)                                                 // CJNE A,B; JC Ign_Boost_Above
+        if (by_air & BOOST_AIR_OVER)                                    // (format 37: the air's guard first)
+        {
+            s.cut = true;
+            s.over = false;
+        }
+        else if (limit >= b)                                            // CJNE A,B; JC Ign_Boost_Above
             s.over = false;                                             // within it
         else if (!s.over)
         {
@@ -1154,7 +1162,7 @@ static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting
     uint32_t hyst = airy ? word_at(t, word(t, 1) + get(t, 11)) : 0;    // format 20: Cal_BoostHyst a word
     uint32_t level = on_map ? cal(t, 10) : airy ? (limit > hyst ? limit - hyst : 0)
                                                 : (limit - cal(t, 11)) & 0xFF; // Cal_BoostRelease; or CPL; INC; ADD A,R3
-    if (level < b)                                                      // CJNE A,B; JNC Ign_Boost_Below
+    if (level < b || (by_air & BOOST_AIR_ABOVE))                        // CJNE A,B; JNC Ign_Boost_Below
         s.over = false;                                                 // above it: the release's time again
     else if (!s.over)
     {
@@ -2166,7 +2174,7 @@ __force_inline uint32_t constant(const Task &t, uint32_t place)
 } // namespace
 
 // Lambda_Load_Open: the full-load switch closed, the load over Cal_LamLoadMax or the MAP over
-// Cal_LamMapMax.
+// Cal_LamMapMax (format 37: not while 1132 stands, faults.h's fault_map_off: the loop on the air).
 static bool UNIT_CODE(lambda_load_open)(const Task &t)
 {
     if (bit(t, get(t, LM_FULL)))                                        // MOV C,FullLoadSwitch; JC
@@ -2174,7 +2182,7 @@ static bool UNIT_CODE(lambda_load_open)(const Task &t)
     if (fine_air(t) ? word_at(t, word(t, 0) + get(t, LM_LOAD_MAX)) < air(t)  // format 20: the air
                     : constant(t, LM_LOAD_MAX) < byte_of(t, LM_LOAD))   // CJNE A,Load: C; JC
         return true;
-    return constant(t, LM_MAP_MAX) < byte_of(t, LM_IN5);                // CJNE A,In5: C
+    return !fault_map_off && constant(t, LM_MAP_MAX) < byte_of(t, LM_IN5); // CJNE A,In5: C
 }
 
 // Tick_Stop's: so, the loop open at once and the integrator x 1.0.

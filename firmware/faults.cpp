@@ -6,7 +6,9 @@
 // rich, for 1123's confirm time (fault_loop_open, which task 16 reads). The fourth (format 35) gives the control the
 // NTCs' substitutes for a code past the checks' limits (fault_substitutes, which map_unit_adc takes at once). The
 // fifth (format 36) looks for 1112 above the overrun's cut-off speed at the contact's raw state, and while it stands
-// takes the contact open above that speed (fault_idle_open, which task 15's switches take).
+// takes the contact open above that speed (fault_idle_open, which task 15's switches take). The sixth (format 37)
+// takes the MAP's uses off while 1132 stands (fault_map_off, which the films' gains, the filling correction, task 16
+// and the trims take), and keeps the overboost guard on the air beside task 11's on the MAP (fault_boost_air).
 //
 // Once a tick (L2, after the trims' work, before the frame) each check looks at what the P28 has already: the
 // snoop's ADC codes (the NTCs before their linearisation), lambda's and the idle control's state in the tick's
@@ -161,12 +163,16 @@ struct Faults
     bool coolant_seen, air_seen;
     uint8_t air_first;
     bool idle_raw;                 // format 36: 1112's check at the cut-off on IN6's raw state, its action on
+    bool map_actions;              // format 37: 1132's actions (a format 37 image, 1132 fitted)
+    uint32_t boost_ticks;          // format 37: the ticks the air has stood over Boost_MaxLoad (the air's guard)
 };
 
 Faults fault_state BANK2_DATA = {};
 volatile uint8_t fault_loop_open BANK2_DATA = 0;
 volatile FaultSubstitutes fault_substitutes BANK2_DATA = {};
 volatile uint8_t fault_idle_open BANK2_DATA = 0;
+volatile uint8_t fault_map_off BANK2_DATA = 0;
+volatile uint8_t fault_boost_air BANK2_DATA = 0;
 Check fault_checks[FAULT_CHECKS] BANK2_DATA = {};
 static Limits limits BANK2_DATA = {};
 static FaultPlaces src BANK2_DATA = {};
@@ -587,7 +593,8 @@ static void BANK2_CODE(control)(const Now &v, Found &found)
                 f.fuel_off = f.fuel_off - 1;
         }
     }
-    bool past = v.full || src.rpm_max < v.speed || src.load_max < v.air || src.map_max < b[src.in5];
+    bool past = v.full || src.rpm_max < v.speed || src.load_max < v.air // (format 37: on the speed and the air alone
+                || (!fault_map_off && src.map_max < b[src.in5]);        //   while 1132 stands, as the loop is)
     if (running && warm && !past && !cut && !boost_cut)         // 1124 the oxygen sensor: no signal (its middle
         timed(found, FAULT_OXYGEN, C_FOURTH, &f.mid_band, bit(b, src.mid_band), //   band) its confirm time on end with
               fault_checks[FAULT_OXYGEN].confirm);              //   the loop's other conditions (a switch crosses it:
@@ -805,6 +812,20 @@ static void BANK2_CODE(substitutes)(const Now &v)
     s.coolant = value >> 16 & 0xFF;
 }
 
+// Format 37: the overboost guard on the air, each tick, beside task 11's on the MAP. The ticks the air of a firing
+// has stood over Boost_MaxLoad at the speed, from 0 at a tick at or under it and while starting; fault_boost_air's
+// bit 0 once they reach the guard's delay (Cal_BoostDelay's periods of Cal_BoostPeriod ticks: task 11 cuts at once),
+// bit 1 while the air is over its release level (Boost_MaxLoad less Cal_BoostHyst: task 11 holds its cut).
+static void BANK2_CODE(boost_air)(const Now &v)
+{
+    Faults &f = fault_state;
+    uint32_t limit = unit_map_value(src.max_load, v.bytes, map_unit_owns.own) & 0xFFFF, air = v.air;
+    bool on = !v.starting;
+    f.boost_ticks = on && air > limit ? up(f.boost_ticks, 0xFFFF) : 0;
+    fault_boost_air = (f.boost_ticks >= src.boost_delay ? BOOST_AIR_OVER : 0)
+                      | (on && air + src.boost_hyst > limit ? BOOST_AIR_ABOVE : 0);
+}
+
 void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCounts &counts)
 {
     Faults &f = fault_state;
@@ -859,6 +880,8 @@ void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCoun
     v.cutoff = f.idle_raw ? unit_map_value(src.cut_speed, bytes, map_unit_owns.own) : 0; // (format 36's)
     if (fault_substitutes.on)                                   // format 35: the NTCs' substitutes, each tick
         substitutes(v);
+    if (src.boost_delay != 0)                                   // format 37: the overboost guard on the air
+        boost_air(v);
     bool running = v.running;
     Found found;
     for (uint32_t i = 0; i < FOUND_WORDS; i++)                  // (no initialiser: that would be a memset)
@@ -883,6 +906,8 @@ void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCoun
         f.last_running = now;
     fault_idle_open = f.idle_raw && running && fault_checks[FAULT_IDLE_SW].state == CONFIRMED // format 36: the
                       && v.speed > v.cutoff;                                                 //   contact taken open
+    fault_map_off = f.map_actions && fault_checks[FAULT_MAP].state == CONFIRMED;           // format 37: the MAP's
+                                                                                           //   uses off
     uint32_t *own = map_unit_owns.own;                          // the faults present now, the log's
     own[MAP_UNIT_FAULTS - MAP_UNIT_SPEED] = f.present & 0xFFFF;
     own[MAP_UNIT_FAULTS + 1 - MAP_UNIT_SPEED] = f.present >> 16;
@@ -935,6 +960,10 @@ void __attribute__((cold)) BANK2_CODE(faults_start)(const uint8_t *rom, uint32_t
     fault_substitutes.on = 0;                                   // (format 35: none till the table's taken)
     fault_idle_open = 0;                                        // (format 36: the contact as it reads)
     f.idle_raw = false;
+    fault_map_off = fault_boost_air = 0;                        // (format 37: the MAP's uses on, the air's guard
+    f.map_actions = false;                                      //   task 11's alone)
+    f.boost_ticks = 0;
+    src.boost_delay = 0;
     f.coolant_base = f.coolant_rise = 0;
     f.coolant_seen = f.air_seen = false;
     for (uint32_t i = 0; i < BYTES; i++)                        // (a loop: no memset in the bank)
@@ -990,6 +1019,9 @@ void __attribute__((cold)) BANK2_CODE(faults_start)(const uint8_t *rom, uint32_t
     limits.full_ticks = at(MARK + 4) >= FULL_SETTLE ? word(limits_at + LIMIT_BYTES + 2 * LIMIT_WORDS) : 0;
     f.lambda = at(MARK + 4) >= FAULTS_LAMBDA_FORMAT && (f.fitted >> FAULT_MIXTURE & 1);
     f.idle_raw = at(MARK + 4) >= FAULTS_IDLE_FORMAT && src.cut_speed != 0 && (f.fitted >> FAULT_IDLE_SW & 1);
+    f.map_actions = at(MARK + 4) >= FAULTS_MAP_FORMAT && (f.fitted >> FAULT_MAP & 1);
+    if (at(MARK + 4) < FAULTS_MAP_FORMAT)                       // (format 37's: the air's guard beside the MAP's)
+        src.boost_delay = 0;
     if (at(MARK + 4) >= FAULTS_SUBSTITUTE_FORMAT)               // format 35: the substitutes' words and their start
     {
         uint32_t w = limits_at + LIMIT_BYTES + 2 * LIMIT_WORDS + 2;
@@ -1075,6 +1107,7 @@ void STORE_CODE(faults_clear)()
     fault_state.fuel_off = 0;
     fault_loop_open = 0;
     fault_idle_open = 0;                                        // (format 36: 1112 absent, the contact as it reads)
+    fault_map_off = 0;                                          // (format 37: 1132 absent, the MAP's uses on)
 }
 
 // What the memory means: the CRC-32 of its layout word, the code table's codes (not their times) and the

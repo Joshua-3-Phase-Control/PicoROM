@@ -162,6 +162,12 @@
 // Format 36 (the actions' fifth step): 1112's check above the overrun's cut-off speed on IN6's raw state, and while
 // 1112 stands the idle contact taken open above that speed (faults.cpp's fault_idle_open, which task 15's switches
 // take in the next tick's job). No byte of the image's table more.
+//
+// Format 37 (the actions' sixth step): while 1132 stands (faults.cpp's fault_map_off) the MAP's uses here off: the
+// MAP pulse's and the pulse cut's gains 0 (film_pulse_tick), the filling correction's take 0 (fill_tick), the trims'
+// factor past the loop's limits on the speed and the air alone (trim_past). The air's overboost guard is L2's beside
+// task 11's on the MAP (fault_boost_air), its places found as the board starts (fault_start). No byte of the image's
+// table more.
 
 #include "pair.h"
 
@@ -2061,6 +2067,20 @@ static __force_inline uint32_t film_mul(uint32_t x, uint32_t f)
     return (x >> 16) * f + ((x & 0xFFFF) * f >> 16);
 }
 
+// The gains into MapGainNow and DecelGainNow, each word as one for L1's copies.
+static void BANK2_CODE(film_gains)(uint32_t rise, uint32_t fall)
+{
+    film_pulse.rise = rise;
+    film_pulse.fall = fall;
+    uint8_t *ram = (uint8_t *)map_unit_ram_words();
+    __asm volatile("cpsid i" ::: "memory");
+    ram[film_pulse.gain_at] = rise & 0xFF;
+    ram[(film_pulse.gain_at + 1) & 0x7F] = rise >> 8;
+    ram[film_pulse.decel_at] = fall & 0xFF;
+    ram[(film_pulse.decel_at + 1) & 0x7F] = fall >> 8;
+    __asm volatile("cpsie i" ::: "memory");
+}
+
 // Format 26 (step 2), L2 after the films: the term for the pulse the pulse task makes or makes again next, and
 // the MAP pulse's and the cut's gains, on the tick's copy (`bytes`). A pulse waits for its reference
 // (`waits`) or none is made yet. The term is for the injection of the next pulse made: the waiting one's while
@@ -2074,7 +2094,7 @@ static __force_inline uint32_t film_mul(uint32_t x, uint32_t f)
 // The gains, 1/32 cycle a MAP count: the air a kPa by speed (Film_Air, 0.01 mg) x Cal_MapPa x the last running
 // pulse's need over its air of a firing x F x the trim by speed for a rise (Film_TrimRise) or a fall
 // (Film_TrimFall, 1/32768), into MapGainNow and DecelGainNow, which the MAP job reads (task 2 makes none
-// from format 26).
+// from format 26). Format 37: both 0 while 1132 stands.
 void BANK2_CODE(film_pulse_tick)(const uint8_t *bytes, bool waits, bool starting)
 {
     const uint32_t *own = map_unit_owns.own;
@@ -2109,6 +2129,11 @@ void BANK2_CODE(film_pulse_tick)(const uint8_t *bytes, bool waits, bool starting
     film_pulse.term = term;
     map_unit_set_own(MAP_UNIT_TERM, term & 0xFFFF);             // for the log
     map_unit_set_own(MAP_UNIT_TERM + 1, term >> 16);
+    if (fault_map_off)                                          // format 37: 1132 stands, no MAP pulse and no cut
+    {                                                           //   (the MAP job's filters kept)
+        film_gains(0, 0);
+        return;
+    }
     uint32_t need = film_pulse.need, m = need & 0xFFFF, air = need >> 16;
     if (term == 0 || m == 0 || air == 0)
         return;
@@ -2130,17 +2155,7 @@ void BANK2_CODE(film_pulse_tick)(const uint8_t *bytes, bool waits, bool starting
                         ? map_unit_blend(film_pulse.fall_id, chamber.fall_id, (int32_t)chamber.weight, bytes, own)
                         : unit_map_value(film_pulse.fall_id, bytes, own);
     uint32_t fall = g * (trim & 0xFFFF) >> 15;
-    rise = rise > 0xFFFF ? 0xFFFF : rise;
-    fall = fall > 0xFFFF ? 0xFFFF : fall;
-    film_pulse.rise = rise;
-    film_pulse.fall = fall;
-    uint8_t *ram = (uint8_t *)map_unit_ram_words();
-    __asm volatile("cpsid i" ::: "memory");                     // a word as one, for L1's copies
-    ram[film_pulse.gain_at] = rise & 0xFF;
-    ram[(film_pulse.gain_at + 1) & 0x7F] = rise >> 8;
-    ram[film_pulse.decel_at] = fall & 0xFF;
-    ram[(film_pulse.decel_at + 1) & 0x7F] = fall >> 8;
-    __asm volatile("cpsie i" ::: "memory");
+    film_gains(rise > 0xFFFF ? 0xFFFF : rise, fall > 0xFFFF ? 0xFFFF : fall);
 }
 
 // Format 27 (step 4), L2 after the films: the manifold's take of a firing, on the tick's copy (`bytes`), at the
@@ -2153,12 +2168,13 @@ void BANK2_CODE(film_pulse_tick)(const uint8_t *bytes, bool waits, bool starting
 // degrees) / the tick's (since the last ping), filtered by Load_Filter's coefficient at the speed (1/256) as
 // the air of a firing is; at 0 or more (a fall takes nothing), at most FFFFh (0.1 mg). None while starting or at
 // the first tick after the board's start, the 8051's or the engine's stop (the films' resets), from which the
-// level is the reads' again. The take is own value 96h for the log.
+// level is the reads' again. The take is own value 96h for the log. Format 37: none while 1132 stands, and from the
+// reads' level again after it.
 void BANK2_CODE(fill_tick)(const uint8_t *bytes, uint32_t now, bool starting)
 {
     uint32_t level = fill.reads[0] + fill.reads[1], dt = now - fill.last_at;
     fill.last_at = now;
-    if (starting || film.resets != fill.seen_resets || fill.ticks == 0)
+    if (starting || film.resets != fill.seen_resets || fill.ticks == 0 || fault_map_off)
     {
         fill.seen_resets = film.resets;
         for (uint32_t k = 0; k < FILL_RING; k++)
@@ -2546,10 +2562,12 @@ static __force_inline void trim_move(int32_t *point, int32_t step, int32_t most)
     *point = p > most ? most : p < -most ? -most : p;
 }
 
-// Past the closed loop's limits: over Cal_LamRpmMax (rpm), Cal_LamLoadMax (0.1 mg) or Cal_LamMapMax (In5's byte).
+// Past the closed loop's limits: over Cal_LamRpmMax (rpm), Cal_LamLoadMax (0.1 mg) or Cal_LamMapMax (In5's byte; format
+// 37: not while 1132 stands, as the loop's).
 static __force_inline bool trim_past(uint32_t speed, uint32_t air, uint32_t in5)
 {
-    return word(trims.rpm_max_at) < speed || word(trims.load_max_at) < air || at(trims.map_max_at) < in5;
+    return word(trims.rpm_max_at) < speed || word(trims.load_max_at) < air
+           || (!fault_map_off && at(trims.map_max_at) < in5);
 }
 
 static __force_inline uint32_t up_to(uint32_t count, bool on)
@@ -2908,16 +2926,22 @@ static void __attribute__((cold)) BANK2_CODE(fault_start)(uint32_t u)
     s.idle_int = at(u + 208) & 0x7F;
     s.in5 = trims.in5_at & 0x7F;
     s.air = control.air_at & 0x7F;                              // (format 35's substitutes)
-    uint32_t cuts = map_unit_task_at(11);                       // (format 36: Overrun_CutSpeed's id, the seventh
-    if (cuts != 0)                                              //   byte of task 11's data, past its inputs and
-    {                                                           //   outputs)
-        cuts += 1 + at(cuts);
-        cuts += 1 + at(cuts);
+    uint32_t cuts = map_unit_task_at(11), starts = map_unit_task_at(12); // (format 36: Overrun_CutSpeed's id, the
+    s.cut_speed = s.max_load = 0;                               //   seventh byte of task 11's data, past its inputs
+    s.boost_delay = s.boost_hyst = 0;                           //   and outputs; format 37: where the guard is on the
+    if (cuts != 0 && starts != 0)                               //   MAP, the air's guard: Boost_MaxLoad's id, the
+    {                                                           //   fifth, Cal_BoostDelay's periods of
+        cuts += 1 + at(cuts);                                   //   Cal_BoostPeriod's ticks (task 12's) and
+        cuts += 1 + at(cuts);                                   //   Cal_BoostHyst)
+        starts += 1 + at(starts);
+        starts += 1 + at(starts);
+        uint32_t constants = word(cuts + 1);
         s.cut_speed = at(cuts + 6);
+        s.max_load = at(cuts + 4);
+        if (at(constants + at(cuts + 7)) != 0)                  // Cal_BoostGuardMap
+            s.boost_delay = at(constants + at(cuts + 8)) * at(word(starts) + at(starts + 7));
+        s.boost_hyst = word(constants + at(cuts + 11));
     }
-    else
-        s.cut_speed = 0;
-    s.spare = 0;
     faults_start((const uint8_t *)pair.rom, u, &s, c);
     fault_on = faults_live() != 0 || word(u + 194) != 0;
 }

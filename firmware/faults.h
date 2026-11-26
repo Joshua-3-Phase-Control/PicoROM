@@ -10,8 +10,9 @@
 // third kind. Format 31 records only; the actions come a format each from 32 (the note's section 3): 33 the trims'
 // rule (pair.cpp's trim_tick) and lambda's loop opened at 1123's fuel-off limit (task 16 reads fault_loop_open); 35
 // the NTCs' substitutes (map_unit_adc gives fault_substitutes); 36 1112's check at the overrun's cut-off and the idle
-// contact taken open above it while 1112 stands (task 15's switches read fault_idle_open). All in bank 2
-// (faults.cpp).
+// contact taken open above it while 1112 stands (task 15's switches read fault_idle_open); 37 the MAP's uses off while
+// 1132 stands (fault_map_off) and the overboost guard on the air beside the MAP's (fault_boost_air, task 11's). All in
+// bank 2 (faults.cpp).
 #if defined(FEATURE_MAP_UNIT)
 
 // The checks the P28 knows, by id: the image's code table has an entry for each, in this order (its code 0
@@ -80,6 +81,21 @@ extern volatile FaultSubstitutes fault_substitutes;
 static constexpr uint32_t FAULTS_IDLE_FORMAT = 36;
 extern volatile uint8_t fault_idle_open;
 
+// Format 37 (the actions' sixth step): while 1132 stands (fault_map_off, L2's each tick), the MAP's uses off: the MAP
+// pulse's and the pulse cut's gains 0 (pair.cpp's film_pulse_tick: no pulse, no cut owed, task 18's filters kept), the
+// filling correction's take 0 (fill_tick), lambda's loop and the trims on their speed and air limits alone (task 16's
+// lambda_load_open, pair.cpp's trim_past), and 1124's no-signal check on them too. On a car whose guard is on the MAP
+// (Cal_BoostGuardMap: the 951), both overboost guards at all times: task 11's on the MAP at each firing (In5 over
+// Boost_MaxMap Cal_BoostDelayMap's periods), and L2's on the air each tick (the air of a firing over Boost_MaxLoad by
+// speed Cal_BoostDelay's periods of Cal_BoostPeriod ticks) in fault_boost_air: bit 0 the air over its limit that long
+// (task 11 cuts at once), bit 1 the air over its release level (Boost_MaxLoad less Cal_BoostHyst: task 11's cut held);
+// the first over for its delay cuts, and the fuel comes back once both are at or below their release levels for
+// Cal_BoostReleaseTime, or the throttle closes. Neither guard starting.
+static constexpr uint32_t FAULTS_MAP_FORMAT = 37;
+static constexpr uint32_t BOOST_AIR_OVER = 1, BOOST_AIR_ABOVE = 2;
+extern volatile uint8_t fault_map_off;
+extern volatile uint8_t fault_boost_air;
+
 // Where the checks look in the tick's copy and what the image gives them (pair.cpp's, as the board starts): each
 // bit its byte's place << 8 | its mask, each byte its place, the constants.
 struct FaultPlaces
@@ -94,7 +110,9 @@ struct FaultPlaces
                                                         //   IdleIntHi, In5
     uint8_t air;                                        // AirTemp (format 35's)
     uint8_t cut_speed;                                  // Overrun_CutSpeed's id (format 36's; 0: none)
-    uint8_t spare;
+    uint8_t max_load;                                   // Boost_MaxLoad's id (format 37's)
+    uint16_t boost_delay, boost_hyst;                   // the air's guard (format 37's): its delay in ticks (0: none,
+                                                        //   the guard task 11's alone), Cal_BoostHyst (0.1 mg)
 };
 
 // What the checks count on each tick (pair.cpp's, each its one writer's, taken after the tick's commit).
