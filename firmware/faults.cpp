@@ -815,7 +815,8 @@ static void BANK2_CODE(substitutes)(const Now &v)
 // Format 37: the overboost guard on the air, each tick, beside task 11's on the MAP. The ticks the air of a firing
 // has stood over Boost_MaxLoad at the speed, from 0 at a tick at or under it and while starting; fault_boost_air's
 // bit 0 once they reach the guard's delay (Cal_BoostDelay's periods of Cal_BoostPeriod ticks: task 11 cuts at once),
-// bit 1 while the air is over its release level (Boost_MaxLoad less Cal_BoostHyst: task 11 holds its cut).
+// bit 1 while the air is over its release level (Boost_MaxLoad less Cal_BoostHyst: task 11 holds its cut); bit 2 while
+// 1132 stands (the last tick's: the MAP's guard off, the air's alone).
 static void BANK2_CODE(boost_air)(const Now &v)
 {
     Faults &f = fault_state;
@@ -823,7 +824,7 @@ static void BANK2_CODE(boost_air)(const Now &v)
     bool on = !v.starting;
     f.boost_ticks = on && air > limit ? up(f.boost_ticks, 0xFFFF) : 0;
     fault_boost_air = (f.boost_ticks >= src.boost_delay ? BOOST_AIR_OVER : 0)
-                      | (on && air + src.boost_hyst > limit ? BOOST_AIR_ABOVE : 0);
+                      | (on && air + src.boost_hyst > limit ? BOOST_AIR_ABOVE : 0) | (fault_map_off ? BOOST_MAP_OFF : 0);
 }
 
 void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCounts &counts)

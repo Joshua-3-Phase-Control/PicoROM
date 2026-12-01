@@ -1120,7 +1120,7 @@ __force_inline uint32_t cal(const Task &t, uint32_t place)
 // counted down at the tick: task 12), the fuel cut till at or below the release level for its time, or
 // the throttle closed. Starting: none. Format 37 (faults.h): on the MAP, L2's guard on the air beside it
 // (fault_boost_air, 0 before format 37): the air over its limit for its delay cuts at once, and over its
-// release level holds the cut.
+// release level holds the cut; while 1132 stands the MAP taken as nothing (its guard off, the air's alone).
 static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting, bool idle)
 {
     if (starting)
@@ -1133,6 +1133,8 @@ static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting
     uint32_t b = on_map ? input(t, 3) : airy ? air(t) : input(t, 1);    // MOV B,In5 / MOV B,Load
     uint32_t limit = value(t, get(t, on_map ? 5 : 4));                  // Boost_MaxMap / Boost_MaxLoad: R3
     uint32_t by_air = fault_boost_air;
+    b &= (by_air >> 2 & 1) - 1;                                         // (format 37: the MAP as nothing while
+                                                                        //   1132 stands, BOOST_MAP_OFF)
     if (!s.cut)                                                         // JB BoostCut,Ign_Boost_Cut
     {
         if (by_air & BOOST_AIR_OVER)                                    // (format 37: the air's guard first)

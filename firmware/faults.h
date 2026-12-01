@@ -90,9 +90,11 @@ extern volatile uint8_t fault_idle_open;
 // speed Cal_BoostDelay's periods of Cal_BoostPeriod ticks) in fault_boost_air: bit 0 the air over its limit that long
 // (task 11 cuts at once), bit 1 the air over its release level (Boost_MaxLoad less Cal_BoostHyst: task 11's cut held);
 // the first over for its delay cuts, and the fuel comes back once both are at or below their release levels for
-// Cal_BoostReleaseTime, or the throttle closes. Neither guard starting.
+// Cal_BoostReleaseTime, or the throttle closes. Neither guard starting. While 1132 stands the MAP's guard is off, the
+// air's alone (bit 2, the owner's of 2026-12-01: a MAP stuck high would cut every open throttle): task 11 takes the
+// MAP as nothing, never over its limit nor holding a cut.
 static constexpr uint32_t FAULTS_MAP_FORMAT = 37;
-static constexpr uint32_t BOOST_AIR_OVER = 1, BOOST_AIR_ABOVE = 2;
+static constexpr uint32_t BOOST_AIR_OVER = 1, BOOST_AIR_ABOVE = 2, BOOST_MAP_OFF = 4;
 extern volatile uint8_t fault_map_off;
 extern volatile uint8_t fault_boost_air;
 
