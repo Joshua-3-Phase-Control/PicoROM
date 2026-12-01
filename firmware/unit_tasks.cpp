@@ -1133,8 +1133,6 @@ static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting
     uint32_t b = on_map ? input(t, 3) : airy ? air(t) : input(t, 1);    // MOV B,In5 / MOV B,Load
     uint32_t limit = value(t, get(t, on_map ? 5 : 4));                  // Boost_MaxMap / Boost_MaxLoad: R3
     uint32_t by_air = fault_boost_air;
-    b &= (by_air >> 2 & 1) - 1;                                         // (format 37: the MAP as nothing while
-                                                                        //   1132 stands, BOOST_MAP_OFF)
     if (!s.cut)                                                         // JB BoostCut,Ign_Boost_Cut
     {
         if (by_air & BOOST_AIR_OVER)                                    // (format 37: the air's guard first)
@@ -1142,8 +1140,11 @@ static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting
             s.cut = true;
             s.over = false;
         }
-        else if (limit >= b)                                            // CJNE A,B; JC Ign_Boost_Above
-            s.over = false;                                             // within it
+        else if (limit >= b || (by_air & BOOST_MAP_OFF))               // CJNE A,B; JC Ign_Boost_Above
+            s.over = false;                                             // within it (format 37: or 1132 stands,
+                                                                        //   the MAP as nothing, asked only past
+                                                                        //   its limit: a healthy firing's time as
+                                                                        //   before)
         else if (!s.over)
         {
             s.over = true;                                              // the delay for what is guarded
@@ -1164,7 +1165,7 @@ static void UNIT_CODE(boost_guard)(const Task &t, AdvanceState &s, bool starting
     uint32_t hyst = airy ? word_at(t, word(t, 1) + get(t, 11)) : 0;    // format 20: Cal_BoostHyst a word
     uint32_t level = on_map ? cal(t, 10) : airy ? (limit > hyst ? limit - hyst : 0)
                                                 : (limit - cal(t, 11)) & 0xFF; // Cal_BoostRelease; or CPL; INC; ADD A,R3
-    if (level < b || (by_air & BOOST_AIR_ABOVE))                        // CJNE A,B; JNC Ign_Boost_Below
+    if ((level < b && !(by_air & BOOST_MAP_OFF)) || (by_air & BOOST_AIR_ABOVE)) // CJNE A,B; JNC Ign_Boost_Below
         s.over = false;                                                 // above it: the release's time again
     else if (!s.over)
     {

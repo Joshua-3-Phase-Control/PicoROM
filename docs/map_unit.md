@@ -792,9 +792,10 @@ times where the guard is on the MAP. No byte of the image's table more, and the 
   long, on which task 11's `boost_guard` cuts at once; bit 1 the air over its release level (Boost_MaxLoad less
   Cal_BoostHyst), which holds task 11's cut, so the fuel comes back once both are at or below their release levels for
   Cal_BoostReleaseTime, or the throttle closes. While 1132 stands the MAP's guard is off, the air's alone (bit 2, the
-  owner's of 2026-12-01: a MAP stuck high cut every open throttle): `boost_guard` takes the MAP as nothing. Where the
-  guard is on the air (the 944) nothing changes.
-- **Its time** (DME-Sim's core): bank 3 40 bytes more (65,480: 56 free), bank 2's `.store_code` 27,108 (500 more); L0
+  owner's of 2026-12-01: a MAP stuck high cut every open throttle): `boost_guard` takes the MAP as nothing, asking only
+  past the MAP's limit and while cutting, so a healthy firing's job takes the cycles it took. Where the guard is on the
+  air (the 944) nothing changes.
+- **Its time** (DME-Sim's core): bank 3 32 bytes more (65,472: 64 free), bank 2's `.store_code` 27,108 (500 more); L0
   and L1 as before; L2 in the levels' drive 2.1 us longer on the 951 (75.0 us: the Boost_MaxLoad lookup each tick) and
   0.5 on the 944 (71.5), its longest at the cold part load 0.2 us at most. The healthy drives the same bit for bit in
   their sparks, injections and cycles as on format 36's bank; the 951's warm drive's log differs in two of 6,195
