@@ -99,12 +99,14 @@ static constexpr uint32_t BOOST_AIR_OVER = 1, BOOST_AIR_ABOVE = 2, BOOST_MAP_OFF
 extern volatile uint8_t fault_map_off;
 extern volatile uint8_t fault_boost_air;
 
-// Format 38 (the actions' last step): speed-density while 1121 stands and 1132 doesn't (fault_afm_off, L2's each
-// tick; with both, the AFM's flow kept). The air flow by speed x MAP in the AFM's units (Afm_Flow's g/min: the air
-// the AFM's path makes, so that Fuel_AirTemp corrects it as the AFM's), the image's table whose id is the eighteenth
-// byte of task 18's data (0: none): L1's MAP job looks it up at each MAP read into fault_density_flow (pair.cpp's
-// run_map calls fault_density_read, here in bank 2), L2 once as it sets the flag; the load task (task 7) takes it
-// for the AFM's flow; the filling correction is off (pair.cpp's fill_tick: the table's air is the cylinders').
+// Format 38 (the actions' last step): speed-density from 1121's first sight (pending or present) while 1132 doesn't
+// stand (fault_afm_off, L2's each tick; with both, the AFM's flow kept), the AFM's 5 V judged at idle too (as at
+// part load), so that a dead AFM at idle is taken before the engine stalls. The air flow by speed x MAP in the
+// AFM's units (Afm_Flow's g/min: the air the AFM's path makes, so that Fuel_AirTemp corrects it as the AFM's), the
+// image's table whose id is the eighteenth byte of task 18's data (0: none): L1's MAP job looks it up at each MAP
+// read into fault_density_flow (pair.cpp's run_map calls fault_density_read, here in bank 2), L2 once as it sets
+// the flag; the load task (task 7) takes it for the AFM's flow; the filling correction is off (pair.cpp's
+// fill_tick: the table's air is the cylinders').
 static constexpr uint32_t FAULTS_AFM_FORMAT = 38;
 extern volatile uint8_t fault_afm_off;
 extern uint8_t fault_density_id;

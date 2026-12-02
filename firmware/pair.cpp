@@ -169,7 +169,7 @@
 // task 11's on the MAP (fault_boost_air), its places found as the board starts (fault_start). No byte of the image's
 // table more.
 //
-// Format 38 (the actions' last step): while 1121 stands (faults.cpp's fault_afm_off) the MAP job looks the
+// Format 38 (the actions' last step): from 1121's first sight (faults.cpp's fault_afm_off) the MAP job looks the
 // speed-density table up at each MAP read (run_map: the air flow by speed x the read, fault_density_flow, which the
 // load task takes for the AFM's), and the filling correction is off (fill_tick); the table's id the eighteenth byte
 // of task 18's data, found as the board starts (fault_start). No byte of the image's table more.

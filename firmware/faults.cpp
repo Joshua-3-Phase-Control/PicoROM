@@ -9,8 +9,8 @@
 // takes the contact open above that speed (fault_idle_open, which task 15's switches take). The sixth (format 37)
 // takes the MAP's uses off while 1132 stands (fault_map_off, which the films' gains, the filling correction, task 16
 // and the trims take), and keeps the overboost guard on the air beside task 11's on the MAP (fault_boost_air). The
-// last (format 38) runs the load on speed-density while 1121 stands (fault_afm_off, which L1's MAP job and the load
-// task take, and fault_density_flow, the table's air flow).
+// last (format 38) runs the load on speed-density from 1121's first sight (fault_afm_off, which L1's MAP job and
+// the load task take, and fault_density_flow, the table's air flow), the AFM's 5 V judged at idle too.
 //
 // Once a tick (L2, after the trims' work, before the frame) each check looks at what the P28 has already: the
 // snoop's ADC codes (the NTCs before their linearisation), lambda's and the idle control's state in the tick's
@@ -504,12 +504,12 @@ static void BANK2_CODE(sensors)(const Now &v, Found &found)
     }
     uint32_t afm = adc[0];
     if (running && v.speed > l.afm_rpm)                         // 1121 the AFM: 0 V over 600 rpm, 5 V at part
-    {                                                           //   load
-        test(found, FAULT_AFM, C_LOW);
+    {                                                           //   load (format 38: at idle too, so that
+        test(found, FAULT_AFM, C_LOW);                          //   speed-density takes it before a stall)
         if (afm <= l.afm_low)
             see(found, FAULT_AFM, C_LOW);
     }
-    if (running && !v.idle && !v.full)
+    if (running && !v.full && (!v.idle || f.afm_actions))
     {
         test(found, FAULT_AFM, C_HIGH);
         if (afm >= l.afm_high)
@@ -924,10 +924,11 @@ void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCoun
                       && v.speed > v.cutoff;                                                 //   contact taken open
     fault_map_off = f.map_actions && fault_checks[FAULT_MAP].state == CONFIRMED;           // format 37: the MAP's
                                                                                            //   uses off
-    bool density = f.afm_actions && fault_checks[FAULT_AFM].state == CONFIRMED && !fault_map_off; // format 38:
-    if (density && !fault_afm_off)                              //   speed-density, its air flow first looked up
-        fault_density_flow = unit_map_value(fault_density_id, bytes, map_unit_owns.own) & 0xFFFF; // here, then
-    fault_afm_off = density;                                    //   by L1's MAP job at each read
+    bool density = f.afm_actions && !fault_map_off                // format 38: speed-density from 1121's first
+                   && (fault_checks[FAULT_AFM].state == CONFIRMED || fault_checks[FAULT_AFM].state == PENDING);
+    if (density && !fault_afm_off)                              //   sight, its air flow first looked up here,
+        fault_density_flow = unit_map_value(fault_density_id, bytes, map_unit_owns.own) & 0xFFFF; // then by L1's
+    fault_afm_off = density;                                    //   MAP job at each read
     uint32_t *own = map_unit_owns.own;                          // the faults present now, the log's
     own[MAP_UNIT_FAULTS - MAP_UNIT_SPEED] = f.present & 0xFFFF;
     own[MAP_UNIT_FAULTS + 1 - MAP_UNIT_SPEED] = f.present >> 16;
