@@ -1030,6 +1030,13 @@ static void UNIT_CODE(filter_air)(const Task &t, uint32_t flow, uint32_t p, uint
     own = (uint32_t)state >> 8 | ((uint32_t)state & 0xFF) << 16;
 }
 
+// The load's air flow (g/min): the AFM's by Afm_Flow (Afm_Airflow), or format 38's speed-density's while 1121
+// stands (faults.h: the table's at the last MAP read). In bank 2, bank 3's room spared.
+static uint32_t BANK2_CODE(load_flow)(const Task &t, uint32_t code)
+{
+    return fault_afm_off ? fault_density_flow : airflow(t, word(t, 3), code);
+}
+
 // Load_Tick's running path (the 8051 keeps the starting one): 50 / the speed x the air flow / 256
 // (Mul16x16), held to 16 bits, x Cal_LoadScale / 256 (Mul16x8) and doubled unless its top bit is set:
 // the new load; filtered by LoadK (Lag_Filter24, its low byte 0) into LoadHi:LoadMid. Inputs, in turn:
@@ -1042,7 +1049,8 @@ static void UNIT_CODE(filter_air)(const Task &t, uint32_t flow, uint32_t p, uint
 static void UNIT_CODE(load)(const Task &t)
 {
     uint32_t afm = kept(t) ? 0 : 1, rpm = kept(t) ? byte_of(t, 5) : input(t, 0); // the inputs from the AFM's
-    uint32_t flow = airflow(t, word(t, 3), input(t, afm)), wide;
+    uint32_t flow = load_flow(t, input(t, afm)), wide;                  // (format 38: speed-density's while
+                                                                        //   1121 stands)
     uint32_t p = at(t.rom, 0x2004) >= WIDE_FORMAT ? byte_of(t, 7) << 8 | byte_of(t, 6) : 0xFFFF;
     if (p != 0xFFFF && p != 0)                                          // format 18: the air a firing,
     {                                                                   //   50 x flow x P / SPEED_K in

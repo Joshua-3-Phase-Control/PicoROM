@@ -8,7 +8,9 @@
 // fifth (format 36) looks for 1112 above the overrun's cut-off speed at the contact's raw state, and while it stands
 // takes the contact open above that speed (fault_idle_open, which task 15's switches take). The sixth (format 37)
 // takes the MAP's uses off while 1132 stands (fault_map_off, which the films' gains, the filling correction, task 16
-// and the trims take), and keeps the overboost guard on the air beside task 11's on the MAP (fault_boost_air).
+// and the trims take), and keeps the overboost guard on the air beside task 11's on the MAP (fault_boost_air). The
+// last (format 38) runs the load on speed-density while 1121 stands (fault_afm_off, which L1's MAP job and the load
+// task take, and fault_density_flow, the table's air flow).
 //
 // Once a tick (L2, after the trims' work, before the frame) each check looks at what the P28 has already: the
 // snoop's ADC codes (the NTCs before their linearisation), lambda's and the idle control's state in the tick's
@@ -165,6 +167,7 @@ struct Faults
     bool idle_raw;                 // format 36: 1112's check at the cut-off on IN6's raw state, its action on
     bool map_actions;              // format 37: 1132's actions (a format 37 image, 1132 fitted)
     uint32_t boost_ticks;          // format 37: the ticks the air has stood over Boost_MaxLoad (the air's guard)
+    bool afm_actions;              // format 38: 1121's action (a format 38 image, 1121 fitted, the table found)
 };
 
 Faults fault_state BANK2_DATA = {};
@@ -173,6 +176,10 @@ volatile FaultSubstitutes fault_substitutes BANK2_DATA = {};
 volatile uint8_t fault_idle_open BANK2_DATA = 0;
 volatile uint8_t fault_map_off BANK2_DATA = 0;
 volatile uint8_t fault_boost_air BANK2_DATA = 0;
+volatile uint8_t fault_afm_off BANK2_DATA = 0;
+uint8_t fault_density_id BANK2_DATA = 0;
+volatile uint16_t fault_density_flow BANK2_DATA = 0;
+static uint8_t density_bytes[0x80] BANK2_DATA = {};             // (format 38: the MAP read the table looks up)
 Check fault_checks[FAULT_CHECKS] BANK2_DATA = {};
 static Limits limits BANK2_DATA = {};
 static FaultPlaces src BANK2_DATA = {};
@@ -827,6 +834,14 @@ static void BANK2_CODE(boost_air)(const Now &v)
                       | (on && air + src.boost_hyst > limit ? BOOST_AIR_ABOVE : 0) | (fault_map_off ? BOOST_MAP_OFF : 0);
 }
 
+// Format 38: speed-density's air flow at a MAP read, the table at the speed and the read (L1's MAP job calls it
+// while fault_afm_off is set: in bank 2, bank 3's room spared).
+void BANK2_CODE(fault_density_read)(uint32_t map)
+{
+    density_bytes[src.in5] = map;
+    fault_density_flow = unit_map_value(fault_density_id, density_bytes, map_unit_owns.own) & 0xFFFF;
+}
+
 void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCounts &counts)
 {
     Faults &f = fault_state;
@@ -909,6 +924,10 @@ void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCoun
                       && v.speed > v.cutoff;                                                 //   contact taken open
     fault_map_off = f.map_actions && fault_checks[FAULT_MAP].state == CONFIRMED;           // format 37: the MAP's
                                                                                            //   uses off
+    bool density = f.afm_actions && fault_checks[FAULT_AFM].state == CONFIRMED && !fault_map_off; // format 38:
+    if (density && !fault_afm_off)                              //   speed-density, its air flow first looked up
+        fault_density_flow = unit_map_value(fault_density_id, bytes, map_unit_owns.own) & 0xFFFF; // here, then
+    fault_afm_off = density;                                    //   by L1's MAP job at each read
     uint32_t *own = map_unit_owns.own;                          // the faults present now, the log's
     own[MAP_UNIT_FAULTS - MAP_UNIT_SPEED] = f.present & 0xFFFF;
     own[MAP_UNIT_FAULTS + 1 - MAP_UNIT_SPEED] = f.present >> 16;
@@ -963,6 +982,8 @@ void __attribute__((cold)) BANK2_CODE(faults_start)(const uint8_t *rom, uint32_t
     f.idle_raw = false;
     fault_map_off = fault_boost_air = 0;                        // (format 37: the MAP's uses on, the air's guard
     f.map_actions = false;                                      //   task 11's alone)
+    fault_afm_off = 0;                                          // (format 38: the AFM's flow)
+    f.afm_actions = false;
     f.boost_ticks = 0;
     src.boost_delay = 0;
     f.coolant_base = f.coolant_rise = 0;
@@ -1021,6 +1042,8 @@ void __attribute__((cold)) BANK2_CODE(faults_start)(const uint8_t *rom, uint32_t
     f.lambda = at(MARK + 4) >= FAULTS_LAMBDA_FORMAT && (f.fitted >> FAULT_MIXTURE & 1);
     f.idle_raw = at(MARK + 4) >= FAULTS_IDLE_FORMAT && src.cut_speed != 0 && (f.fitted >> FAULT_IDLE_SW & 1);
     f.map_actions = at(MARK + 4) >= FAULTS_MAP_FORMAT && (f.fitted >> FAULT_MAP & 1);
+    fault_density_id = at(MARK + 4) >= FAULTS_AFM_FORMAT ? src.density : 0;
+    f.afm_actions = fault_density_id != 0 && (f.fitted >> FAULT_AFM & 1);
     if (at(MARK + 4) < FAULTS_MAP_FORMAT)                       // (format 37's: the air's guard beside the MAP's)
         src.boost_delay = 0;
     if (at(MARK + 4) >= FAULTS_SUBSTITUTE_FORMAT)               // format 35: the substitutes' words and their start
@@ -1109,6 +1132,7 @@ void STORE_CODE(faults_clear)()
     fault_loop_open = 0;
     fault_idle_open = 0;                                        // (format 36: 1112 absent, the contact as it reads)
     fault_map_off = 0;                                          // (format 37: 1132 absent, the MAP's uses on)
+    fault_afm_off = 0;                                          // (format 38: 1121 absent, the AFM's flow)
 }
 
 // What the memory means: the CRC-32 of its layout word, the code table's codes (not their times) and the

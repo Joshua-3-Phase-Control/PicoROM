@@ -11,7 +11,8 @@
 // rule (pair.cpp's trim_tick) and lambda's loop opened at 1123's fuel-off limit (task 16 reads fault_loop_open); 35
 // the NTCs' substitutes (map_unit_adc gives fault_substitutes); 36 1112's check at the overrun's cut-off and the idle
 // contact taken open above it while 1112 stands (task 15's switches read fault_idle_open); 37 the MAP's uses off while
-// 1132 stands (fault_map_off) and the overboost guard on the air beside the MAP's (fault_boost_air, task 11's). All in
+// 1132 stands (fault_map_off) and the overboost guard on the air beside the MAP's (fault_boost_air, task 11's); 38
+// speed-density while 1121 stands (fault_afm_off: L1's MAP job looks the air flow up, the load task takes it). All in
 // bank 2 (faults.cpp).
 #if defined(FEATURE_MAP_UNIT)
 
@@ -98,6 +99,18 @@ static constexpr uint32_t BOOST_AIR_OVER = 1, BOOST_AIR_ABOVE = 2, BOOST_MAP_OFF
 extern volatile uint8_t fault_map_off;
 extern volatile uint8_t fault_boost_air;
 
+// Format 38 (the actions' last step): speed-density while 1121 stands and 1132 doesn't (fault_afm_off, L2's each
+// tick; with both, the AFM's flow kept). The air flow by speed x MAP in the AFM's units (Afm_Flow's g/min: the air
+// the AFM's path makes, so that Fuel_AirTemp corrects it as the AFM's), the image's table whose id is the eighteenth
+// byte of task 18's data (0: none): L1's MAP job looks it up at each MAP read into fault_density_flow (pair.cpp's
+// run_map calls fault_density_read, here in bank 2), L2 once as it sets the flag; the load task (task 7) takes it
+// for the AFM's flow; the filling correction is off (pair.cpp's fill_tick: the table's air is the cylinders').
+static constexpr uint32_t FAULTS_AFM_FORMAT = 38;
+extern volatile uint8_t fault_afm_off;
+extern uint8_t fault_density_id;
+extern volatile uint16_t fault_density_flow;
+void fault_density_read(uint32_t map);
+
 // Where the checks look in the tick's copy and what the image gives them (pair.cpp's, as the board starts): each
 // bit its byte's place << 8 | its mask, each byte its place, the constants.
 struct FaultPlaces
@@ -113,6 +126,7 @@ struct FaultPlaces
     uint8_t air;                                        // AirTemp (format 35's)
     uint8_t cut_speed;                                  // Overrun_CutSpeed's id (format 36's; 0: none)
     uint8_t max_load;                                   // Boost_MaxLoad's id (format 37's)
+    uint8_t density;                                    // the speed-density table's id (format 38's; 0: none)
     uint16_t boost_delay, boost_hyst;                   // the air's guard (format 37's): its delay in ticks (0: none,
                                                         //   the guard task 11's alone), Cal_BoostHyst (0.1 mg)
 };

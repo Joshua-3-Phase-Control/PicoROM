@@ -168,6 +168,11 @@
 // factor past the loop's limits on the speed and the air alone (trim_past). The air's overboost guard is L2's beside
 // task 11's on the MAP (fault_boost_air), its places found as the board starts (fault_start). No byte of the image's
 // table more.
+//
+// Format 38 (the actions' last step): while 1121 stands (faults.cpp's fault_afm_off) the MAP job looks the
+// speed-density table up at each MAP read (run_map: the air flow by speed x the read, fault_density_flow, which the
+// load task takes for the AFM's), and the filling correction is off (fill_tick); the table's id the eighteenth byte
+// of task 18's data, found as the board starts (fault_start). No byte of the image's table more.
 
 #include "pair.h"
 
@@ -2174,7 +2179,7 @@ void BANK2_CODE(fill_tick)(const uint8_t *bytes, uint32_t now, bool starting)
 {
     uint32_t level = fill.reads[0] + fill.reads[1], dt = now - fill.last_at;
     fill.last_at = now;
-    if (starting || film.resets != fill.seen_resets || fill.ticks == 0 || fault_map_off)
+    if (starting || film.resets != fill.seen_resets || fill.ticks == 0 || fault_map_off || fault_afm_off)
     {
         fill.seen_resets = film.resets;
         for (uint32_t k = 0; k < FILL_RING; k++)
@@ -2929,6 +2934,7 @@ static void __attribute__((cold)) BANK2_CODE(fault_start)(uint32_t u)
     uint32_t cuts = map_unit_task_at(11), starts = map_unit_task_at(12); // (format 36: Overrun_CutSpeed's id, the
     s.cut_speed = s.max_load = 0;                               //   seventh byte of task 11's data, past its inputs
     s.boost_delay = s.boost_hyst = 0;                           //   and outputs; format 37: where the guard is on the
+    s.density = 0;
     if (cuts != 0 && starts != 0)                               //   MAP, the air's guard: Boost_MaxLoad's id, the
     {                                                           //   fifth, Cal_BoostDelay's periods of
         cuts += 1 + at(cuts);                                   //   Cal_BoostPeriod's ticks (task 12's) and
@@ -2941,6 +2947,13 @@ static void __attribute__((cold)) BANK2_CODE(fault_start)(uint32_t u)
         if (at(constants + at(cuts + 7)) != 0)                  // Cal_BoostGuardMap
             s.boost_delay = at(constants + at(cuts + 8)) * at(word(starts) + at(starts + 7));
         s.boost_hyst = word(constants + at(cuts + 11));
+    }
+    uint32_t maps = map_unit_task_at(18);                       // (format 38: the speed-density table's id, the
+    if (maps != 0)                                              //   eighteenth byte of task 18's data)
+    {
+        maps += 1 + at(maps);
+        maps += 1 + at(maps);
+        s.density = at(maps + 17);
     }
     faults_start((const uint8_t *)pair.rom, u, &s, c);
     fault_on = faults_live() != 0 || word(u + 194) != 0;
@@ -3265,6 +3278,8 @@ static void UNIT_CODE(run_map)(const Job &job)
     uint32_t load, fuel = 0;
     levels.map_jobs = levels.map_jobs + 1;
     fill.reads[job.length & 1] = job.first & 0xFF;                      // format 27: the slot's last read
+    if (fault_afm_off)                                                  // format 38: speed-density's air flow at
+        fault_density_read(job.first & 0xFF);                           //   this read (faults.cpp's, bank 2)
     if (!unit_map_pulse(control.map_task, (const uint8_t *)pair.rom, (uint8_t *)map_unit_ram_words(), job.length,
                         job.first, &load, &fuel))
         return;
