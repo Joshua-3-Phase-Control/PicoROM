@@ -801,6 +801,21 @@ times where the guard is on the MAP. No byte of the image's table more, and the 
   their sparks, injections and cycles as on format 36's bank; the 951's warm drive's log differs in two of 6,195
   frames, a byte each that its copy, taken after the checks, caught a moment later (Inj720Odd, InjTimeH).
 
+Format 38 (the actions' last step) runs the load on speed-density while 1121 stands. No byte of the image's table
+more: the image has a map more (Afm_SpeedDensity) and its id in task 18's data, and the map unit takes format 38.
+- **Speed-density** while 1121 stands and 1132 doesn't (`fault_afm_off`, L2's each tick, the code confirmed; with
+  both, the AFM's flow kept): the air flow by speed x the MAP read (In5) from the image's 16 x 16 table, in the AFM's
+  units (Afm_Flow's g/min: the AFM's path's air, so that Fuel_AirTemp corrects it as the AFM's). L1's MAP job looks
+  it up at each MAP read (`run_map` calls `fault_density_read`, bank 2) into `fault_density_flow`, and L2 once as it
+  sets the flag; the load task takes it for the AFM's flow (`load_flow`, bank 2, which makes the AFM's by Afm_Flow
+  otherwise). The filling correction is off meanwhile (`fill_tick`: the table's air is the cylinders' already). The
+  table's id is the eighteenth byte of task 18's data (`FaultPlaces.density`, found as the board starts).
+- **Its time** (DME-Sim's core): bank 3 64 bytes less (65,408: 128 free: Afm_Airflow's arithmetic moved to bank 2
+  with the choice; a test in the load task itself cost 128 bytes of register spills), bank 2's `.store_code` 27,648
+  (540 more). Healthy, L0 and L1 as before and L2 0.1 us longer; on speed-density L1 28.4 us at most, L2 shorter.
+  The healthy drives the same bit for bit in their sparks, injections and cycles as on format 37's bank; the 951's
+  warm drive's log differs in two bytes of one frame in 6,195.
+
 ## How it works
 
 - `map_window` (map_unit.pio; pio1's state machine 2, comms_clock's, which only FEATURE_CLOCK builds
