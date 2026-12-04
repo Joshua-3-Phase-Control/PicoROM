@@ -865,8 +865,9 @@ long, the constants and the spacing's live copy; the map unit takes format 39.
   the check doesn't run (98.6 us on the 951, 94.3 on the 944: the log's four bytes more), without one 96.9 and 91.8 us
   (89.5 and 83.5 on format 38's bank). The healthy drives (DME-Sim's, as format 38's were checked) the same bit for
   bit as on format 38's bank until L0's few more cycles a tooth move some later work across a microsecond (a spark 2
-  us off, or a pulse 10 to 12 us short, 102 to 205 s into each of the four drives); from there each run is its own. A
-  trial without L0's part matched format 38's bit for bit.
+  us off, or a pulse 10 to 12 us short, 102 to 205 s into each of the four drives); from there each run is its own,
+  alike in sum (DME-Sim's misfires the same, or 820 against 816 on the 951 warm; the mean pulse, lambda, work and
+  advance within 0.01%). A trial without L0's part matched format 38's bit for bit.
 
 ## How it works
 
