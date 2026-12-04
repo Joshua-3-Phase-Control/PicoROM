@@ -820,6 +820,54 @@ and the map unit takes format 38.
   sparks, injections and cycles as on format 37's bank; the 951's warm drive's log differs in two bytes of one frame in
   6,195.
 
+Format 39 (DME-Sim's docs/Paired_Misfires.md, the owner's choices of 2026-11-23 and 24) detects misfires: each
+firing's 180 degrees from 60 degrees after its TDC, timed from the teeth's stamps, against the one before. Fault codes
+only (1171 to 1173): nothing acts on them. The image has two maps more (Misfire_Limit, Misfire_Air), the code table 22
+long, the constants and the spacing's live copy; the map unit takes format 39.
+- **The bus level** (`misfire_after`, called at the end of `tooth`, after its own work: its events, writes and L1's
+  push keep their times, `tooth`'s code before the call as format 38's): in step, the tooth's slip, its period over
+  1.5 times the one before or under half (a tooth lost or one too many, or a stamp held back), counted, since the
+  reference's tie leaves a count a tooth off in step and only the teeth show a window spanning other teeth than its
+  count says; and from the window's edge tooth in each firing (Cal_MisfireEdge) four teeth's stamps summed
+  (`misfire_tooth`), then the sum, the last tooth's count and the firing's letter into a ring of 8 edges
+  (`misfire_ring`, in bank 2: bank 3 has no room). `knock_start` moved to bank 2 for the room (a start's work: the
+  owner's rule of 2026-11-22).
+- **L2** (`misfire.cpp`, bank 2, from `faults_tick` on a tick not run again): the edges written as the tick's counts
+  were taken (`fault_counts`, interrupts held off: a slip in their windows is in the counts); each pair of edges a
+  firing's teeth apart a window, four times T; with six in a row the newest firing's LU = (4 (t_n - t_n-1) - (t_n -
+  t_n-4)) x 16384 / t_n less its pair's spacing, over Misfire_Limit a misfire at its letter (own values 9Bh and 9Ch).
+  Checked once Cal_MisfireSettle firings in a row could be: the faults' 2 s, running, no slip, crank fault, sync or
+  missing reference since the last tick, no turn cut or left out, in step, FuelCut and BoostCut clear, the air of a
+  firing at Misfire_Air or over, and the trend over the four windows before within Cal_MisfireTrend and the limit (an
+  acceleration's end lifts the next firings' LU as a misfire's). No division: the LU and the trend compared as
+  products. Misfire_Air and Misfire_Limit looked up only for a firing that could be checked, again when the speed has
+  moved by 1/32 or the air by 1/16.
+- **The codes** (`misfires` in faults.cpp): a window of Cal_MisfireWindow revolutions, tested if half its firings were
+  checked; a place over Cal_MisfireRate of its firings checked, 1171 (A or D) or 1172 (B or C) seen, its cause the
+  place, and 1173 with both pairs over; tested clean otherwise. Confirmed and healed by windows (their confirm and
+  heal times in the code table, 2 and 4). A table before format 39 has 19 codes (`FAULT_CHECKS_31`); the key takes the
+  table's own, so the memory starts empty at format 39.
+- **The spacing** (the store's fourth kind, STORE_SPACING): in the overrun cut (FuelCut with the idle contact closed,
+  in step), from Cal_MisfireSettle firings into it, each pair's LU summed; at Cal_MisfireLearn firings each pair's
+  mean is its spacing, in use at once and stored by the minute's rule; learnt again at each overrun. Its key the
+  CRC-32 of its layout, the teeth a firing and the edge's tooth; its live copy at the table's place (4 bytes).
+  store_clear=spacing clears it (all includes it).
+- **The table** adds the constants' address (Cal_MisfireEdge, Cal_MisfireSettle, Cal_MisfireLearn, a spare,
+  Cal_MisfireWindow, Cal_MisfireRate, Cal_MisfireTrend), Misfire_Limit's and Misfire_Air's ids and the live copy's
+  address at u+210 to u+215.
+- **For the PC:** `pair_misfire` (the firings checked, the misfires, the windows ended), `pair_spacing` (the spacings
+  learnt, each pair's spacing, the edges lost); Misfire A to D are the log's.
+- **Its time** (DME-Sim's core): bank 3 65,200 bytes (336 free: `misfire_after` 84, `misfire_tooth` 112, the call, and
+  `knock_start`'s 416 to bank 2), bank 2's `.store_code` 31,488 (3,816 more, `knock_start` among them), `.store` 3,984
+  (236 more). L0's longest as before (6.03 us on the 951, 6.16 on the 944); `misfire_after` about 40 cycles a tooth,
+  `misfire_tooth` about 30 more at the window's four teeth. L2 about 1.2 us a tick and 1.1 to 1.4 us a firing timed (3
+  to 5 us a tick, 2.65 firings a tick at 7,000 rpm); its longest at the cold part load still a tick run again, where
+  the check doesn't run (98.6 us on the 951, 94.3 on the 944: the log's four bytes more), without one 96.9 and 91.8 us
+  (89.5 and 83.5 on format 38's bank). The healthy drives (DME-Sim's, as format 38's were checked) the same bit for
+  bit as on format 38's bank until L0's few more cycles a tooth move some later work across a microsecond (a spark 2
+  us off, or a pulse 10 to 12 us short, 102 to 205 s into each of the four drives); from there each run is its own. A
+  trial without L0's part matched format 38's bit for bit.
+
 ## How it works
 
 - `map_window` (map_unit.pio; pio1's state machine 2, comms_clock's, which only FEATURE_CLOCK builds
@@ -901,8 +949,9 @@ and the map unit takes format 38.
 
 store_clear's kinds are cleared at L2's next tick, the engine running or not, each with a neutral record
 written at once: knock the knock maps, trims (format 30) the fuel trims, faults (format 31) the fault
-memory (empty but its counts, the clears one more), all every kind. Its answer is the words of the
-kinds still to clear ("knock", "trims", "faults", in that order) or "none". store_bench erases the
+memory (empty but its counts, the clears one more), spacing (format 39) the misfire check's spacing (none
+till an overrun learns it again), all every kind. Its answer is the words of the kinds still to clear
+("knock", "trims", "faults", "spacing", in that order) or "none". store_bench erases the
 sector below the store's (and checks it blank), then programs its 16 pages (each read back), n times, an
 operation a pass of the main loop after the store's own work, then erases it once more; its times are in
 us. store_flush, a diagnostic, flushes the XIP cache alone: way 0 as the ROM's flush (FLUSH read back),
