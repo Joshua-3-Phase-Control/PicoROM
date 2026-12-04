@@ -825,11 +825,12 @@ firing's 180 degrees from 60 degrees after its TDC, timed from the teeth's stamp
 only (1171 to 1173): nothing acts on them. The image has two maps more (Misfire_Limit, Misfire_Air), the code table 22
 long, the constants and the spacing's live copy; the map unit takes format 39.
 - **The bus level** (`misfire_after`, called at the end of `tooth`, after its own work: its events, writes and L1's
-  push keep their times, `tooth`'s code before the call as format 38's): in step, the tooth's slip, its period over
-  1.5 times the one before or under half (a tooth lost or one too many, or a stamp held back), counted, since the
-  reference's tie leaves a count a tooth off in step and only the teeth show a window spanning other teeth than its
-  count says; and from the window's edge tooth in each firing (Cal_MisfireEdge) four teeth's stamps summed
-  (`misfire_tooth`), then the sum, the last tooth's count and the firing's letter into a ring of 8 edges
+  push keep their times, `tooth`'s code before the call as format 38's; not on the run whose `pair_after` plans the
+  coil at once, after a sync or at the start, L0's longest, where the check is off anyway): in step, the tooth's slip,
+  its period over 1.5 times the one before or under half (a tooth lost or one too many, or a stamp held back),
+  counted, since the reference's tie leaves a count a tooth off in step and only the teeth show a window spanning
+  other teeth than its count says; and from the window's edge tooth in each firing (Cal_MisfireEdge) four teeth's
+  stamps summed (`misfire_tooth`), then the sum, the last tooth's count and the firing's letter into a ring of 8 edges
   (`misfire_ring`, in bank 2: bank 3 has no room). `knock_start` moved to bank 2 for the room (a start's work: the
   owner's rule of 2026-11-22).
 - **L2** (`misfire.cpp`, bank 2, from `faults_tick` on a tick not run again): the edges written as the tick's counts
@@ -857,17 +858,18 @@ long, the constants and the spacing's live copy; the map unit takes format 39.
   address at u+210 to u+215.
 - **For the PC:** `pair_misfire` (the firings checked, the misfires, the windows ended), `pair_spacing` (the spacings
   learnt, each pair's spacing, the edges lost); Misfire A to D are the log's.
-- **Its time** (DME-Sim's core): bank 3 65,200 bytes (336 free: `misfire_after` 84, `misfire_tooth` 112, the call, and
-  `knock_start`'s 416 to bank 2), bank 2's `.store_code` 31,488 (3,816 more, `knock_start` among them), `.store` 3,984
-  (236 more). L0's longest as before (6.03 us on the 951, 6.16 on the 944); `misfire_after` about 40 cycles a tooth,
-  `misfire_tooth` about 30 more at the window's four teeth. L2 about 1.2 us a tick and 1.1 to 1.4 us a firing timed (3
-  to 5 us a tick, 2.65 firings a tick at 7,000 rpm); its longest at the cold part load still a tick run again, where
-  the check doesn't run (98.6 us on the 951, 94.3 on the 944: the log's four bytes more), without one 96.9 and 91.8 us
-  (89.5 and 83.5 on format 38's bank). The healthy drives (DME-Sim's, as format 38's were checked) the same bit for
-  bit as on format 38's bank until L0's few more cycles a tooth move some later work across a microsecond (a spark 2
-  us off, or a pulse 10 to 12 us short, 102 to 205 s into each of the four drives); from there each run is its own,
-  alike in sum (DME-Sim's misfires the same, or 820 against 816 on the 951 warm; the mean pulse, lambda, work and
-  advance within 0.01%). A trial without L0's part matched format 38's bit for bit.
+- **Its time** (DME-Sim's core): bank 3 65,208 bytes (328 free: `misfire_after` 84, `misfire_tooth` 112, 16 in
+  `tooth`, and `knock_start`'s 416 to bank 2), bank 2's `.store_code` 31,488 (3,816 more, `knock_start` among them),
+  `.store` 3,984 (236 more). L0's longest running as before (6.03 us on the 951, 6.16 on the 944), after a sync 11.93
+  us (11.90 without format 39's part; held to 12); `misfire_after` about 40 cycles a tooth, `misfire_tooth` about 30
+  more at the window's four teeth. L2 about 1.2 us a tick and 1.1 to 1.4 us a firing timed (3 to 5 us a tick, 2.65
+  firings a tick at 7,000 rpm); its longest at the cold part load still a tick run again, where the check doesn't run
+  (98.6 us on the 951, 94.3 on the 944: the log's four bytes more), without one 96.9 and 91.8 us (89.5 and 83.5 on
+  format 38's bank). The healthy drives (DME-Sim's, as format 38's were checked) the same bit for bit as on format
+  38's bank until L0's few more cycles a tooth move some later work across a microsecond (a spark 2 us off, or a pulse
+  10 to 12 us short, 102 to 205 s into each of the four drives); from there each run is its own, alike in sum
+  (DME-Sim's misfires the same, or 820 against 816 on the 951 warm; the mean pulse, lambda, work and advance within
+  0.01%). A trial without L0's part matched format 38's bit for bit.
 
 ## How it works
 
