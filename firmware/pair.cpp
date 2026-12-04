@@ -3576,8 +3576,10 @@ static void UNIT_CODE(misfire_tooth)(uint32_t now)
     m.in = in + 1;
 }
 
-// Format 39, after a tooth's own work (in step): its slip, its period against the one before, and a window's edge.
-// A function of its own, the tooth's stamp from pair.t_last, so that the tooth's code before it is as it was.
+// Format 39, after a tooth's own work (in step, the coil planned): its slip, its period against the one before, and a
+// window's edge. A function of its own, the tooth's stamp from pair.t_last, so that the tooth's code before it is as
+// it was. Not on the run whose pair_after plans the coil at once (start(): after a sync, at the start: L0's longest,
+// held to 12 us), where the check is off anyway (its count taken again); an edge under way then breaks its chain.
 static void __attribute__((noinline)) UNIT_CODE(misfire_after)()
 {
     MisfireRing &m = misfire_ring;
@@ -3643,8 +3645,9 @@ static void UNIT_CODE(tooth)(uint32_t now)
             push(JOB_FIRING, length, pair.firing == 0, decision, starting);
         }
     }
-    misfire_after();                                            // format 39 (misfire.h): after the tooth's own
-}                                                               //   work, which keeps its time
+    if (pair.coil_on)                                           // format 39 (misfire.h): after the tooth's own
+        misfire_after();                                        //   work, which keeps its time; none on a run
+}                                                               //   that plans the coil at once (a sync, a start)
 
 // The reference: the latch's tooth by the times (as rom_lean by the speed input), so fall 1's count;
 // in step if that is the count's fall 1 or a tooth off it, else the count from there (a fault).
