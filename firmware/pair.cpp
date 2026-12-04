@@ -182,6 +182,7 @@
 
 #include "faults.h"
 #include "map_unit.h"
+#include "misfire.h"
 #include "snoop.h"
 #include "store.h"
 #include "str_util.h"
@@ -1948,8 +1949,10 @@ static void UNIT_CODE(knock_tick)()
 
 // As the board starts: bank 2 zeroed (the store will fill it), its layout named; the line not faulty; the
 // work on with format 24's table, the knock line, the map's axes on the P28's own speed and air (8 points
-// each) and the P28's own advance (u: the table's place after its events). Once: made small (cold).
-static void __attribute__((cold)) UNIT_CODE(knock_start)(uint32_t u)
+// each) and the P28's own advance (u: the table's place after its events). Once: made small (cold); in bank 2
+// since format 39, whose bus level's misfire edges took bank 3's room (the owner's, 2026-11-22: the start's moves
+// wait till a step needs it).
+static void __attribute__((cold)) BANK2_CODE(knock_start)(uint32_t u)
 {
     knock_store.layout = KNOCK_LAYOUT;
     for (uint32_t i = 0; i < PLACES; i++)                       // (a loop: no memset in the bank)
@@ -2817,6 +2820,8 @@ uint32_t STORE_CODE(trims_key)()
 // if the knock work is on; format 31's, the fault memory), its bytes as stored; null: none.
 volatile uint8_t *STORE_CODE(pair_live)(uint32_t kind)
 {
+    if (kind == STORE_SPACING)                                  // format 39: the misfire check's spacing
+        return misfire_live() != 0 ? pair.rom + misfire_live() : nullptr;
     if (kind == STORE_FAULTS)
         return faults_live() != 0 ? pair.rom + faults_live() : nullptr;
     if (!trims.on || trims.live_at == 0)
@@ -2844,6 +2849,8 @@ static void BANK2_CODE(fault_counts)(FaultCounts *c)
     c->missing = pair.ref_missing;
     c->crank_faults = pair.faults;
     c->beat_stops = pair.beat_stops;
+    c->edges = misfire_ring.in;                                // (format 39's: with the counts)
+    c->slips = misfire_ring.slips;
     __asm volatile("cpsie i" ::: "memory");
     c->event_over = levels.event_over;
     c->event_lost = levels.event_lost;
@@ -2854,6 +2861,10 @@ static void BANK2_CODE(fault_counts)(FaultCounts *c)
     c->trim_factor = trims.factor;
     c->trim_steady = trims.steady;
     c->results = snoop_codes(c->adc);
+    c->turn_cuts = pair.turn_cuts;                             // (format 39's)
+    c->skips = stepping.skips;
+    c->astray = stepping.astray;
+    c->syncs = pair.syncs;
 }
 
 static void BANK2_CODE(fault_tick)(const uint8_t *bytes, uint32_t now)
@@ -3534,6 +3545,50 @@ static uint32_t UNIT_CODE(slot_zero)(uint32_t now)
     return length;
 }
 
+// Format 39 (misfire.h): a window's edge, from its first tooth (the misfire check's edge in each firing) the
+// stamps of four teeth summed, then into the ring with its firing's letter and its last tooth's count (L2 takes
+// two edges a firing's teeth apart for a window: a gap, a return to step or a count placed again, breaks it).
+static void UNIT_CODE(misfire_tooth)(uint32_t now)
+{
+    MisfireRing &m = misfire_ring;
+    uint32_t k = m.k;
+    if (k == 0)
+    {
+        m.sum = now;
+        m.letter = letter_of(pair.half * pair.firings + pair.firing);
+        m.k = 1;
+        return;
+    }
+    uint32_t sum = m.sum + now;
+    if (k < 3)
+    {
+        m.sum = sum;
+        m.k = k + 1;
+        return;
+    }
+    m.k = 0;
+    uint32_t in = m.in;
+    MisfireEdge &e = m.edges[in & (MISFIRE_EDGES - 1)];
+    e.sum = sum;
+    e.count = pair.count;
+    e.letter = m.letter;
+    __asm volatile("" ::: "memory");                       // (the edge whole before its count)
+    m.in = in + 1;
+}
+
+// Format 39, after a tooth's own work (in step): its slip, its period against the one before, and a window's edge.
+// A function of its own, the tooth's stamp from pair.t_last, so that the tooth's code before it is as it was.
+static void __attribute__((noinline)) UNIT_CODE(misfire_after)()
+{
+    MisfireRing &m = misfire_ring;
+    uint32_t now = pair.t_last, period = now - pair.t_prev, before = m.period;
+    m.period = period;
+    if (period > before + (before >> 1) || 2 * period < before)
+        m.slips = m.slips + 1;
+    if (m.k != 0 || pair.tif == m.edge)
+        misfire_tooth(now);
+}
+
 static void UNIT_CODE(tooth)(uint32_t now)
 {
     pair.teeth_seen++;
@@ -3588,7 +3643,8 @@ static void UNIT_CODE(tooth)(uint32_t now)
             push(JOB_FIRING, length, pair.firing == 0, decision, starting);
         }
     }
-}
+    misfire_after();                                            // format 39 (misfire.h): after the tooth's own
+}                                                               //   work, which keeps its time
 
 // The reference: the latch's tooth by the times (as rom_lean by the speed input), so fall 1's count;
 // in step if that is the count's fall 1 or a tooth off it, else the count from there (a fault).
@@ -4118,6 +4174,7 @@ void UNIT_CODE(pair_start)(uint8_t *rom)
     knock_start(u);                                             // format 24: the knock retard (u + 141 on)
     film_start(u);                                              // format 25: the port films (u + 146 on)
     trim_start(u);                                              // format 30: the fuel trims (u + 169 on)
+    misfire_start((const uint8_t *)pair.rom, u, pair.teeth);     // format 39: the misfire check (u + 210 on)
     fault_start(u);                                             // format 31: the fault codes (u + 194 on)
     pair.on = reach;
 }
@@ -4180,6 +4237,8 @@ bool pair_get_parameter(const char *name, char *value, size_t value_size)
         return true;
     }
     if (faults_get_parameter(name, value, value_size))         // format 31: pair_faults
+        return true;
+    if (misfire_get_parameter(name, value, value_size))        // format 39: pair_misfire, pair_spacing
         return true;
     if (streq(name, "pair_trims"))                              // format 30: ticks worked, ticks it learnt, the
     {                                                           //   factor in use (8000h x 1.0), the idle factor's

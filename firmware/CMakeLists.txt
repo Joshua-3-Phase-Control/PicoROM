@@ -35,6 +35,7 @@ function(picorom BUILD_CONFIG DEFINES)
         crank.cpp
         pair.cpp
         faults.cpp
+        misfire.cpp
         store.cpp
         bus_bench.cpp
         pio_programs.cpp
@@ -144,7 +145,7 @@ picorom(POG_27C020_70ns_MAP "BOARD_32P_TCA=1;FEATURE_MAP_UNIT=1")
 # and the fault codes' (bank 2), nor a lookup table (GCC's switch conversion puts it in .rodata, in flash).
 set_source_files_properties(map_unit.cpp unit_tasks.cpp snoop.cpp crank.cpp pair.cpp bus_bench.cpp
     PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns;-fno-jump-tables")
-set_source_files_properties(faults.cpp store.cpp
+set_source_files_properties(faults.cpp misfire.cpp store.cpp
     PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns;-fno-jump-tables;-fno-tree-switch-conversion")
 
 foreach(TARGET ${ALL_FIRMWARE_TARGETS})

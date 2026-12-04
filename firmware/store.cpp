@@ -19,7 +19,7 @@
 //
 // Its kinds: 1, the knock maps (format 24's: each pair's lower); 2, the fuel trims (format 30's); 3, the fault
 // memory (format 31's, faults.cpp: posted 10 s after its last record at a fault's confirmation, the minute's
-// rule aside). From format 30 each kind as last stored stands in a live copy in the image's P28 half (pair_live),
+// rule aside); 4, the misfire check's spacing (format 39's, misfire.cpp: learnt in the overrun cut). From format 30 each kind as last stored stands in a live copy in the image's P28 half (pair_live),
 // for the PC: thread mode writes it after each record it has programmed, the board's start from what it loaded
 // (neutral, 0, if nothing).
 //
@@ -45,6 +45,7 @@
 
 #include "bus_bench.h"
 #include "faults.h"
+#include "misfire.h"
 #include "pair.h"
 #include "store.h"
 #include "str_util.h"
@@ -54,7 +55,7 @@ static constexpr uint32_t SECTOR = 4096, PAGE = 256, SECTORS = 8;
 static constexpr uint32_t SECTOR_PAGES = SECTOR / PAGE, PAGES = SECTORS * SECTOR_PAGES;
 static constexpr uint32_t OFFSET = FLASH_SIZE - SECTOR - ROM_FLASH_SIZE - SECTORS * SECTOR; // below the image
 static constexpr uint32_t HEADER = 16, COMMIT = PAGE - 4, MOST = COMMIT - HEADER;           // 236 bytes of data
-static constexpr uint32_t KINDS = STORE_FAULTS;  // the kinds, 1 to KINDS
+static constexpr uint32_t KINDS = STORE_SPACING; // the kinds, 1 to KINDS
 static constexpr uint32_t NONE = ~0u;
 static constexpr uint32_t AHEAD_PAGES = 4;       // pages left when the next sector is erased: a copy
                                                  // forward of each kind and a record posted meanwhile
@@ -71,10 +72,11 @@ static void BOARD_CODE(store_flash_program)(uint32_t flash_offs, const uint8_t *
 
 // Each kind's layout (a record's second byte) and data's length: 1, the knock maps (format 24); 2, the fuel trims
 // (format 30: 64 points and the idle factor, a word each); 3, the fault memory (format 31: a head of 8 bytes and
-// seven records of 32).
+// seven records of 32); 4, the misfire spacing (format 39: each pair's word).
 static constexpr uint32_t KNOCK_RECORD = 1, KNOCK_BYTES = 128;
 static constexpr uint32_t TRIM_RECORD = 1, TRIM_BYTES = 130;
 static constexpr uint32_t FAULT_RECORD = 1, FAULT_BYTES = 232;
+static constexpr uint32_t SPACING_RECORD = 1, SPACING_BYTES = MISFIRE_SPACING_BYTES;
 
 // The store's state. Read by DME-Sim (its model takes these offsets) up to its own part.
 struct Store
@@ -199,16 +201,24 @@ static __force_inline void put_word(uint8_t *at, uint32_t value)
 // pair.cpp's).
 static uint32_t STORE_CODE(kind_layout)(uint32_t kind)
 {
-    return kind == STORE_KNOCK ? KNOCK_RECORD : kind == STORE_TRIMS ? TRIM_RECORD : kind == STORE_FAULTS ? FAULT_RECORD : 0;
+    return kind == STORE_KNOCK    ? KNOCK_RECORD
+           : kind == STORE_TRIMS  ? TRIM_RECORD
+           : kind == STORE_FAULTS ? FAULT_RECORD
+           : kind == STORE_SPACING ? SPACING_RECORD
+                                  : 0;
 }
 
 static uint32_t STORE_CODE(kind_bytes)(uint32_t kind)
 {
-    return kind == STORE_KNOCK ? KNOCK_BYTES : kind == STORE_TRIMS ? TRIM_BYTES : kind == STORE_FAULTS ? FAULT_BYTES : 0;
+    return kind == STORE_KNOCK    ? KNOCK_BYTES
+           : kind == STORE_TRIMS  ? TRIM_BYTES
+           : kind == STORE_FAULTS ? FAULT_BYTES
+           : kind == STORE_SPACING ? SPACING_BYTES
+                                  : 0;
 }
 
 // A kind's record in parts, each a tick's work at most for L2 (the knock maps: a pair's 64 bytes each; the trims:
-// 32 points, then 32 and the idle factor; the fault memory one, plain words).
+// 32 points, then 32 and the idle factor; the fault memory and the spacing one, plain words).
 static uint32_t STORE_CODE(kind_parts)(uint32_t kind)
 {
     return kind == STORE_KNOCK || kind == STORE_TRIMS ? 2 : 1;
@@ -462,6 +472,8 @@ static bool STORE_CODE(kind_differs)(uint32_t kind, uint32_t part)
         return trims_differs(part, kept[kind]);
     if (kind == STORE_FAULTS)
         return faults_differs(part, kept[kind]);
+    if (kind == STORE_SPACING)
+        return misfire_differs(part, kept[kind]);
     return kind == STORE_KNOCK && knock_differs(part, kept[kind]);
 }
 
@@ -473,6 +485,8 @@ static void STORE_CODE(kind_copy)(uint32_t kind, uint32_t part)
         trims_copy(part, post_page + HEADER);
     else if (kind == STORE_FAULTS)
         faults_copy(part, post_page + HEADER);
+    else if (kind == STORE_SPACING)
+        misfire_copy(part, post_page + HEADER);
 }
 
 // Once a tick: a clear the PC asked for; a kind being copied, a part a tick, then posted; else a part of
@@ -503,6 +517,12 @@ void STORE_CODE(store_tick)()
         faults_clear();
         s.force[STORE_FAULTS] = 1;
         s.done[STORE_FAULTS] = s.asked[STORE_FAULTS];
+    }
+    if (s.asked[STORE_SPACING] != s.done[STORE_SPACING])        // (the misfire spacing's: format 39)
+    {
+        misfire_clear();
+        s.force[STORE_SPACING] = 1;
+        s.done[STORE_SPACING] = s.asked[STORE_SPACING];
     }
     if (s.copying != 0)
     {
@@ -566,6 +586,7 @@ void STORE_CODE(store_start)()
     s.key[STORE_KNOCK] = knock_key();
     s.key[STORE_TRIMS] = trims_key();
     s.key[STORE_FAULTS] = faults_key();
+    s.key[STORE_SPACING] = misfire_key();
     read_base = s.records == 0 && s.erases == 0 && s.faults == 0 ? XIP : PAST_CACHE; // the cache: nothing written
     uint32_t best[KINDS + 1], top = 0, top_page = NONE;         // (zeroed in the loop: an initialiser of three
     for (uint32_t kind = 0; kind <= KINDS; kind++)              //   words is the SDK's memset, in flash)
@@ -623,6 +644,8 @@ void STORE_CODE(store_start)()
             trims_restore(kept[kind]);
         else if (kind == STORE_FAULTS)
             faults_restore(kept[kind]);
+        else if (kind == STORE_SPACING)
+            misfire_restore(kept[kind]);
         s.loaded = s.loaded | 1u << kind;
     }
     for (uint32_t kind = 1; kind <= KINDS; kind++)              // format 30: the live copy, what was loaded
@@ -817,7 +840,9 @@ bool store_get_parameter(const char *name, char *value, size_t value_size)
     if (streq(name, "store_clear"))
     {
         uint32_t pending = store_clears_pending();
-        static const char *const words[KINDS + 1] = {nullptr, "knock", "trims", "faults"}; // (thread mode's: flash)
+        static const char *const words[KINDS + 1] = {nullptr, "knock", "trims", "faults", "spacing"}; // (thread
+                                                        //   mode's: flash)
+        static_assert(KINDS == STORE_SPACING, "a word for each kind");
         size_t n = 0;
         for (uint32_t kind = 1; kind <= KINDS; kind++)
             if ((pending & 1u << kind) && n < value_size)
@@ -860,9 +885,9 @@ bool store_get_parameter(const char *name, char *value, size_t value_size)
     return false;
 }
 
-// store_clear=knock, trims, faults or all: the knock maps, the trims, the fault memory or every kind cleared at L2's
-// next tick, the engine running or not, each with a neutral record written at once. store_bench=n (1 to 1000): the
-// bench, n cycles, unless one runs.
+// store_clear=knock, trims, faults, spacing or all: the knock maps, the trims, the fault memory, the misfire spacing
+// (format 39) or every kind cleared at L2's next tick, the engine running or not, each with a neutral record
+// written at once. store_bench=n (1 to 1000): the bench, n cycles, unless one runs.
 bool store_set_parameter(const char *name, const char *value)
 {
     if (streq(name, "store_flush"))
@@ -892,7 +917,9 @@ bool store_set_parameter(const char *name, const char *value)
     uint32_t kinds = streq(value, "knock")    ? 1u << STORE_KNOCK
                      : streq(value, "trims")  ? 1u << STORE_TRIMS
                      : streq(value, "faults") ? 1u << STORE_FAULTS
+                     : streq(value, "spacing") ? 1u << STORE_SPACING
                      : streq(value, "all")    ? 1u << STORE_KNOCK | 1u << STORE_TRIMS | 1u << STORE_FAULTS
+                                                 | 1u << STORE_SPACING
                                               : 0;
     if (!streq(name, "store_clear") || kinds == 0)
         return false;

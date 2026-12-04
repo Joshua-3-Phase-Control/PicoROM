@@ -39,6 +39,7 @@
 #include <stdio.h>
 
 #include "map_unit.h"
+#include "misfire.h"
 #include "store.h"
 #include "str_util.h"
 #include "unit_ram.h"
@@ -55,7 +56,6 @@ static constexpr uint32_t LAYOUT = FAULTS_FORMAT << 24 | RECORDS << 16 | RECORD 
 static constexpr uint32_t BY_DRIVE = 0xFFFF;                // a heal time: the next drive without it
 static constexpr uint32_t A_SECOND = 88;                    // ticks (ISV_PERIOD 5681 x 2 us: 11.36 ms)
 static constexpr uint32_t NONE = 0xFF;
-static constexpr uint32_t CONFIRMS = 2 * FAULT_CHECKS, HEALS = 4 * FAULT_CHECKS; // the lists after the codes'
 
 // A record's bytes.
 enum : uint32_t
@@ -90,6 +90,8 @@ enum : uint8_t
     C_OTHER = 4,      // its other test: 1112's wiring, 1123's trims, 1131's knock, 1132 at rest, 1162 run again
     C_FOURTH = 8,     // 1124 no signal, 1132 at a warm idle
     C_FIFTH = 16,     // 1124 on one side
+    C_FIRST = 1,      // format 39: 1171's place A, 1172's B, 1173 (both pairs)
+    C_SECOND = 2,     // ... 1171's place D, 1172's C
 };
 
 // The limits as the image has them (from Cal_FaultSettleTicks: its bytes, then its words high byte first; format
@@ -168,6 +170,11 @@ struct Faults
     bool map_actions;              // format 37: 1132's actions (a format 37 image, 1132 fitted)
     uint32_t boost_ticks;          // format 37: the ticks the air has stood over Boost_MaxLoad (the air's guard)
     bool afm_actions;              // format 38: 1121's action (a format 38 image, 1121 fitted, the table found)
+    uint32_t checks;               // the code table's entries (FAULT_CHECKS_31 before format 39)
+    bool misfire;                  // format 39: the misfire check on (misfire.cpp's work, 1171 to 1173 fitted)
+    uint32_t seen_cuts, seen_skips; // format 39: the turns cut and left out at the last tick, and the count's
+    uint32_t step_faults, step_syncs, step_missing; //   faults, syncs and missing references, and the teeth's
+    uint32_t step_slips;           //   slips
 };
 
 Faults fault_state BANK2_DATA = {};
@@ -457,6 +464,26 @@ static bool BANK2_CODE(between)(uint32_t code)
     return true;
 }
 
+// Format 39: a misfire window's end (misfire.cpp's), tested: 1171 at A or D over the rate, 1172 at B or C, 1173 at
+// both pairs; tested clean otherwise. Each cause its place (A and B C_FIRST, D and C C_SECOND).
+static void BANK2_CODE(misfires)(Found &found)
+{
+    MisfireWindow w;
+    if (!misfire_window(&w) || !w.tested)
+        return;
+    uint32_t over = w.over;
+    uint32_t ad = (over & 1) | (over >> 2 & 2), bc = (over >> 1 & 1) | (over >> 1 & 2);
+    test(found, FAULT_MISFIRE_14, C_FIRST | C_SECOND);
+    test(found, FAULT_MISFIRE_23, C_FIRST | C_SECOND);
+    test(found, FAULT_MISFIRE_ALL, C_FIRST);
+    if (ad != 0)
+        see(found, FAULT_MISFIRE_14, ad);
+    if (bc != 0)
+        see(found, FAULT_MISFIRE_23, bc);
+    if (ad != 0 && bc != 0)
+        see(found, FAULT_MISFIRE_ALL, C_FIRST);
+}
+
 // What the checks share this tick.
 struct Now
 {
@@ -650,9 +677,9 @@ static void BANK2_CODE(events)(const Now &v, Found &found, bool turning, uint32_
     f.seen_refs = references;
     f.seen_missing = now_missing;
     f.seen_crank = now_crank;
-    static_assert(FAULT_DME % 4 == 0 && FAULT_STORE / 4 + 1 == FOUND_WORDS, "1141 on: the last two words");
-    found.tested[FAULT_DME / 4] = found.tested[FAULT_DME / 4 + 1] = 0x07070707; // (1141 on: each tested at any
-                                                                // time, all its causes)
+    static_assert(FAULT_DME % 4 == 0 && FAULT_STORE == FAULT_DME + 6, "1141 to 1163: a word and three bytes");
+    found.tested[FAULT_DME / 4] |= 0x07070707;                  // (1141 to 1163: each tested at any time, all
+    found.tested[FAULT_DME / 4 + 1] |= 0x00070707;              //   its causes; format 39's 1171 its own)
     found.at_once |= 1u << FAULT_REFERENCE | 1u << FAULT_SPEED | 1u << FAULT_CRANK | 1u << FAULT_EVENTS
                      | 1u << FAULT_TICK | 1u << FAULT_STORE | 1u << FAULT_DME;
     if ((missing | f.ref_leak) != 0 || f.ref_clean < l.clean_turns) // 1151: references missing, close together
@@ -842,17 +869,50 @@ void BANK2_CODE(fault_density_read)(uint32_t map)
     fault_density_flow = unit_map_value(fault_density_id, density_bytes, map_unit_owns.own) & 0xFFFF;
 }
 
+// Format 39: the misfire check's tick (misfire.cpp), on what the checks share: the firings may be checked 2 s after
+// the 8051's start, running, with no turn cut (the rev limit, the overrun's, the overboost guard's) or left out, no
+// tooth's slip, reference off the count or missing and no count taken again since the last tick (a window across
+// one may span other teeth than its count says), in step, FuelCut and BoostCut clear (and, misfire.cpp's, the
+// air of a firing at Misfire_Air or over); the overrun cut (FuelCut with the idle contact closed, in step) teaches
+// the spacing.
+static void BANK2_CODE(misfire_now)(const Now &v, bool started)
+{
+    Faults &f = fault_state;
+    const FaultCounts &c = *v.counts;
+    bool turn_cut = c.turn_cuts != f.seen_cuts || c.skips != f.seen_skips || c.astray != 0;
+    bool stepped = c.crank_faults == f.step_faults && c.syncs == f.step_syncs && c.missing == f.step_missing
+                   && c.slips == f.step_slips;
+    f.seen_cuts = c.turn_cuts;
+    f.seen_skips = c.skips;
+    f.step_faults = c.crank_faults;
+    f.step_syncs = c.syncs;
+    f.step_missing = c.missing;
+    f.step_slips = c.slips;
+    bool fuel_cut = bit(v.bytes, src.fuel_cut), boost_cut = bit(v.bytes, src.boost_cut);
+    bool settled = f.since_start >= limits.settle && v.running;
+    MisfireNow m;
+    m.started = started;
+    m.edges = c.edges;
+    m.speed = v.speed;
+    m.air = v.air;
+    m.bytes = v.bytes;
+    m.check = settled && stepped && !turn_cut && !fuel_cut && !boost_cut;   // (Misfire_Air: misfire.cpp's)
+    m.overrun = settled && stepped && fuel_cut && v.idle && !boost_cut && c.astray == 0;
+    misfire_tick(m);
+}
+
 void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCounts &counts)
 {
     Faults &f = fault_state;
     if (!f.on)
         return;
     const Limits &l = limits;
-    bool restarted = false;
+    bool restarted = false, started = false;
     uint32_t starts = counts.starts, references = counts.references;
     if (starts != f.seen_starts)                                // the 8051 started: a new drive; 1141 if it ran
     {                                                           //   on till just then (a restart, not a key cycle)
         restarted = f.was_running && now - f.last_running < l.restart_ms * 1000u;
+        started = true;
         f.seen_starts = starts;
         drive_start();
     }
@@ -898,6 +958,8 @@ void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCoun
         substitutes(v);
     if (src.boost_delay != 0)                                   // format 37: the overboost guard on the air
         boost_air(v);
+    if (f.misfire)                                              // format 39: the misfire check
+        misfire_now(v, started);
     bool running = v.running;
     Found found;
     for (uint32_t i = 0; i < FOUND_WORDS; i++)                  // (no initialiser: that would be a memset)
@@ -910,6 +972,8 @@ void BANK2_CODE(faults_tick)(const uint8_t *bytes, uint32_t now, const FaultCoun
     {                                                           //   8051's start, none while it cranks
         sensors(v, found);
         control(v, found);
+        if (f.misfire)                                          // format 39: a window's end
+            misfires(found);
     }
     events(v, found, turning, references);
     if (restarted)                                              // 1141: restarted running
@@ -985,6 +1049,8 @@ void __attribute__((cold)) BANK2_CODE(faults_start)(const uint8_t *rom, uint32_t
     f.map_actions = false;                                      //   task 11's alone)
     fault_afm_off = 0;                                          // (format 38: the AFM's flow)
     f.afm_actions = false;
+    f.checks = FAULT_CHECKS_31;
+    f.misfire = false;                                          // (format 39: the misfire codes off)
     f.boost_ticks = 0;
     src.boost_delay = 0;
     f.coolant_base = f.coolant_rise = 0;
@@ -1024,15 +1090,25 @@ void __attribute__((cold)) BANK2_CODE(faults_start)(const uint8_t *rom, uint32_t
     f.live_at = word(u + 200);
     if (f.codes_at == 0 || limits_at == 0 || f.frame_at == 0)
         return;
-    for (uint32_t id = 0; id < FAULT_CHECKS; id++)              // the codes, the confirm times, the heal times
+    uint32_t checks = at(MARK + 4) >= FAULTS_MISFIRE_FORMAT ? FAULT_CHECKS : FAULT_CHECKS_31; // (format 39: 1171-1173)
+    f.checks = checks;
+    for (uint32_t id = 0; id < checks; id++)                    // the codes, the confirm times, the heal times
     {
         Check &c = fault_checks[id];
         c.code = word(f.codes_at + 2 * id);
-        c.confirm = word(f.codes_at + CONFIRMS + 2 * id);
-        c.heal = word(f.codes_at + HEALS + 2 * id);
+        c.confirm = word(f.codes_at + 2 * checks + 2 * id);
+        c.heal = word(f.codes_at + 4 * checks + 2 * id);
         if (c.code != 0)
             f.fitted |= 1u << id;
     }
+    f.misfire = at(MARK + 4) >= FAULTS_MISFIRE_FORMAT && misfire_on()
+                && (f.fitted >> FAULT_MISFIRE_14 & 1) && (f.fitted >> FAULT_MISFIRE_23 & 1);
+    f.seen_cuts = counts.turn_cuts;
+    f.seen_skips = counts.skips;
+    f.step_faults = counts.crank_faults;
+    f.step_syncs = counts.syncs;
+    f.step_missing = counts.missing;
+    f.step_slips = counts.slips;
     uint8_t *bytes = (uint8_t *)&limits;                        // the bytes, then the words (the struct's order)
     for (uint32_t i = 0; i < LIMIT_BYTES; i++)
         bytes[i] = at(limits_at + i);
@@ -1145,7 +1221,7 @@ uint32_t STORE_CODE(faults_key)()
     uint32_t crc = ~0u;
     for (uint32_t i = 0; i < 4; i++)
         crc = store_crc(crc, LAYOUT >> 8 * i);
-    for (uint32_t i = 0; i < CONFIRMS; i++)                     // (the codes alone)
+    for (uint32_t i = 0; i < 2 * fault_state.checks; i++)       // (the codes alone: format 39's 22 a key of its own)
         crc = store_crc(crc, at(fault_state.codes_at + i));
     for (uint32_t i = 0; i < FRAME; i++)
         crc = store_crc(crc, at(fault_state.frame_at + i));

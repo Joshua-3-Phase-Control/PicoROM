@@ -54,14 +54,14 @@ uint32_t *map_unit_ram_words();
 void map_unit_snooped_over(uint8_t *bytes);
 uint32_t map_unit_task_at(uint32_t task);
 
-// Format 18: the P28's own 16-bit values, which axes from 80h on read: set by the code that makes them,
-// read by any. Format 19 (step B) adds the spark's, in 1/64 tooth, signed; format 21 (step D) the fuel's
-// enrichments, 8000h a whole fuel; format 24 the knock retard's four (pair.cpp's, in 1/64 tooth); format 25 the
-// port films' four (pair.cpp's, injector cycles); format 26 the films' term; format 27 the manifold's take;
-// format 28 the chamber's warm-up; format 30 the fuel trims' factor in use; format 31 the faults present now. MAP_UNIT_OWNS (a power of 2) words
-// each, the first MAP_UNIT_USED copied by the levels; the knock retards, the films, the term, the take, the chamber
-// and the trims' factor after them, which L2 alone writes (no copy: the plans at the bus level, the slow work's
-// task 1 and the log's frame read them as they are).
+// Format 18: the P28's own 16-bit values, which axes from 80h on read: set by the code that makes them, read by any.
+// Format 19 (step B) adds the spark's, in 1/64 tooth, signed; format 21 (step D) the fuel's enrichments, 8000h a whole
+// fuel; format 24 the knock retard's four (pair.cpp's, in 1/64 tooth); format 25 the port films' four (pair.cpp's,
+// injector cycles); format 26 the films' term; format 27 the manifold's take; format 28 the chamber's warm-up; format
+// 30 the fuel trims' factor in use; format 31 the faults present now; format 39 the misfires at each place, a byte
+// each. MAP_UNIT_OWNS (a power of 2) words each, the first MAP_UNIT_USED copied by the levels; the knock retards, the
+// films, the term, the take, the chamber, the trims' factor, the faults and the misfires after them, which L2 alone
+// writes (no copy: the plans at the bus level, the slow work's task 1 and the log's frame read them as they are).
 void map_unit_set_own(uint32_t input, uint32_t value);
 uint32_t map_unit_own(uint32_t input);
 static constexpr uint32_t MAP_UNIT_OWNS = 32;
@@ -93,6 +93,9 @@ static constexpr uint32_t MAP_UNIT_TRIM = 0x98;        // format 30: the fuel tr
                                                        //   0: none, before format 30), L2's, which task 1 takes
 static constexpr uint32_t MAP_UNIT_FAULTS = 0x99;      // format 31: the faults present now, a bit a check by its
                                                        //   id (faults.h): 99h bits 0-15, 9Ah 16 on (L2's, the log's)
+static constexpr uint32_t MAP_UNIT_MISFIRE = 0x9B;     // format 39: the misfires at places A to D, a byte each
+                                                       //   wrapping at 256, 9Bh A and B, 9Ch C and D (misfire.cpp's,
+                                                       //   L2's: the log's Misfire A to D at B6h to B9h)
 
 // The own values, and L2's and L1's copies of them (pair.cpp's: taken with a level's copy of the RAM,
 // given back at its commit), so that a task reads them as fast as its RAM's bytes.

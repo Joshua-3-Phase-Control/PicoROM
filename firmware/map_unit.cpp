@@ -286,7 +286,8 @@ static constexpr uint32_t STEPPING = 34;      // no fuel in a turn out of step (
 static constexpr uint32_t SUBSTITUTES = 35;   // the NTCs' substitutes (faults.cpp's, given here)
 static constexpr uint32_t IDLE_CONTACT = 36;  // 1112's check and the contact taken open (faults.cpp's)
 static constexpr uint32_t MAP_USES = 37;      // the MAP's uses off while 1132 stands, both guards
-static constexpr uint32_t AFM_DENSITY = 38;   // speed-density from 1121's first sight (the newest)
+static constexpr uint32_t AFM_DENSITY = 38;   // speed-density from 1121's first sight
+static constexpr uint32_t MISFIRES = 39;      // misfire detection (misfire.cpp's; the newest)
 
 MapUnitOwn map_unit_owns UNIT_DATA = {};
 
@@ -1006,7 +1007,7 @@ static uint32_t UNIT_CODE(marked_page)()
 {
     const uint8_t *m = unit.rom + MARK;
     if (unit.mask != EIGHT_KIB || m[0] != 'M' || m[1] != 'A' || m[2] != 'P' || m[3] != 'U' || m[4] < 2
-        || m[4] > AFM_DENSITY)
+        || m[4] > MISFIRES)
         return 0;
     return m[5] < 0x20 ? m[5] : 0;
 }

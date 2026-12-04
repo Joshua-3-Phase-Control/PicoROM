@@ -13,11 +13,12 @@
 // contact taken open above it while 1112 stands (task 15's switches read fault_idle_open); 37 the MAP's uses off while
 // 1132 stands (fault_map_off) and the overboost guard on the air beside the MAP's (fault_boost_air, task 11's); 38
 // speed-density while 1121 stands (fault_afm_off: L1's MAP job looks the air flow up, the load task takes it). All in
-// bank 2 (faults.cpp).
+// bank 2 (faults.cpp). Format 39 adds the misfire codes 1171 to 1173 (misfire.cpp's windows), which nothing acts on.
 #if defined(FEATURE_MAP_UNIT)
 
 // The checks the P28 knows, by id: the image's code table has an entry for each, in this order (its code 0
-// where the car has none: the 944's MAP, knock line and overboost cut), and the log's bits are theirs.
+// where the car has none: the 944's MAP, knock line and overboost cut), and the log's bits are theirs. A table
+// before format 39 has the first FAULT_CHECKS_31 (to 1163), the misfire codes none.
 enum : uint32_t
 {
     FAULT_SUPPLY,     // 1111 the supply voltage
@@ -39,8 +40,13 @@ enum : uint32_t
     FAULT_EVENTS,     // 1161 the P28's events (L1)
     FAULT_TICK,       // 1162 the P28's tick (L2)
     FAULT_STORE,      // 1163 the P28's store
+    FAULT_MISFIRE_14, // 1171 misfires at a place of cylinders 1 and 4 (format 39: A or D, that drive's)
+    FAULT_MISFIRE_23, // 1172 misfires at a place of cylinders 2 and 3 (B or C)
+    FAULT_MISFIRE_ALL, // 1173 misfires in both pairs in one window (random: a common cause)
     FAULT_CHECKS,
 };
+static constexpr uint32_t FAULT_CHECKS_31 = FAULT_MISFIRE_14; // the checks a table before format 39 has
+static constexpr uint32_t FAULTS_MISFIRE_FORMAT = 39;          // the format whose table has the misfire codes
 
 // Format 33 (the actions' second step: lambda and the trims): the format whose faults act on them, the codes under
 // which the trims learn nothing (1112, 1113, 1114, 1121, 1125) and those under which they learn only toward rich
@@ -145,6 +151,10 @@ struct FaultCounts
     uint32_t knock_faulty;                // the knock line marked faulty (format 24)
     uint32_t trim_factor, trim_steady;    // the trims' factor in use (8000h x 1.0), their steady ticks (format 30)
     uint32_t results;                     // the snoop's results so far, every channel's
+    uint32_t turn_cuts, skips, astray;    // format 39: turns cut (the rev limit, the overrun's, the overboost
+                                          //   guard's), references left out out of step, out of step now,
+    uint32_t syncs;                       //   counts taken at a latch (the first, after a fault or a loss),
+    uint32_t edges, slips;                //   the misfire ring's edges written and its slips (misfire.h)
     uint8_t adc[8];                       // the snoop's codes: each channel's last result
 };
 
